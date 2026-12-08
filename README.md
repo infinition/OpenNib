@@ -9,8 +9,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple)
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
-[![CI](https://github.com/infinition/opennib/actions/workflows/ci.yml/badge.svg)](https://github.com/infinition/opennib/actions/workflows/ci.yml)
-[![Release](https://github.com/infinition/opennib/releases/latest)](https://github.com/infinition/opennib/releases)
+[![CI](https://github.com/infinition/OpenNib/actions/workflows/ci.yml/badge.svg)](https://github.com/infinition/OpenNib/actions/workflows/ci.yml)
+[![Release](https://github.com/infinition/OpenNib/releases/latest)](https://github.com/infinition/OpenNib/releases)
 
 [English](#english) | [Français](#francais)
 
@@ -65,7 +65,7 @@ Both direct USB and the 2.4 GHz USB Wireless Receiver (`056a:0084`) are supporte
 
 ### Installation (macOS 14+)
 
-1. Download the latest `OpenNib-x.y.z-macos-arm64.dmg` (or `.zip`) from the [Releases](https://github.com/infinition/opennib/releases) page.
+1. Download the latest `OpenNib-x.y.z-macos-arm64.dmg` (or `.zip`) from the [Releases](https://github.com/infinition/OpenNib/releases) page.
 2. Drag `OpenNib.app` into `/Applications`.
 3. Because open-source release builds are ad-hoc signed without a paid Apple Developer certificate, clear the macOS quarantine attribute once in Terminal:
    ```bash
@@ -86,8 +86,8 @@ Then re-enable **OpenNib** in Accessibility Settings.
 Requires macOS 14+ and Xcode Command Line Tools (`swift` 6+).
 
 ```bash
-git clone https://github.com/infinition/opennib.git
-cd opennib
+git clone https://github.com/infinition/OpenNib.git
+cd OpenNib
 swift test
 ./scripts/build_app.sh --install
 open /Applications/OpenNib.app
@@ -149,7 +149,7 @@ La connexion USB filaire et le dongle USB sans fil 2.4 GHz (`056a:0084`) sont pr
 
 ### Installation (macOS 14+)
 
-1. Telechargez le fichier `OpenNib-x.y.z-macos-arm64.dmg` (ou `.zip`) depuis la page [Releases](https://github.com/infinition/opennib/releases).
+1. Telechargez le fichier `OpenNib-x.y.z-macos-arm64.dmg` (ou `.zip`) depuis la page [Releases](https://github.com/infinition/OpenNib/releases).
 2. Glissez `OpenNib.app` dans `/Applications`.
 3. L'application open source etant signee en ad-hoc sans certificat Apple Developer payant, retirez l'attribut de quarantaine macOS une seule fois dans le Terminal :
    ```bash
@@ -170,8 +170,8 @@ Puis cochez a nouveau **OpenNib** dans les reglages Accessibilite.
 Necessite macOS 14+ et les outils en ligne de commande Xcode (`swift` 6+).
 
 ```bash
-git clone https://github.com/infinition/opennib.git
-cd opennib
+git clone https://github.com/infinition/OpenNib.git
+cd OpenNib
 swift test
 ./scripts/build_app.sh --install
 open /Applications/OpenNib.app
