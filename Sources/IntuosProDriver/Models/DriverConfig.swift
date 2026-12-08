@@ -1,0 +1,455 @@
+import Foundation
+import Carbon.HIToolbox
+
+public enum PressurePreset: String, Codable, CaseIterable, Sendable {
+    case soft
+    case normal
+    case firm
+    case custom
+}
+
+public enum EraserBehavior: String, Codable, CaseIterable, Sendable {
+    case nativeEraser
+    case rightClick
+    case disabled
+}
+
+public enum LEDBrightness: Int, Codable, CaseIterable, Sendable {
+    case off = 0
+    case low = 1
+    case medium = 2
+    case high = 3
+
+    /// Encoded luminance nibble for Intuos5 / Intuos Pro Feature Report 0x20.
+    /// Per Linux wacom_sys.c: 0=Low, 1=Medium, 2=High, 3=Off.
+    public var hardwareValue: UInt8 {
+        switch self {
+        case .low: return 0
+        case .medium: return 1
+        case .high: return 2
+        case .off: return 3
+        }
+    }
+}
+
+public enum PinchZoomMode: String, Codable, CaseIterable, Sendable {
+    case nativeMagnify
+    case ctrlScroll
+    case optionScroll
+    case cmdPlusMinus
+    case disabled
+}
+
+public enum DisplayTarget: Codable, Sendable, Equatable, Hashable {
+    case main
+    case all
+    case displayID(UInt32)
+}
+
+public struct ActiveAreaRect: Codable, Sendable, Equatable {
+    /// Normalized 0.0...1.0 coordinates inside tablet hardware area
+    public var x: Double = 0.0
+    public var y: Double = 0.0
+    public var width: Double = 1.0
+    public var height: Double = 1.0
+
+    public static let full = ActiveAreaRect(x: 0, y: 0, width: 1, height: 1)
+
+    public init(x: Double = 0, y: Double = 0, width: Double = 1, height: Double = 1) {
+        self.x = max(0, min(0.95, x))
+        self.y = max(0, min(0.95, y))
+        self.width = max(0.05, min(1.0 - self.x, width))
+        self.height = max(0.05, min(1.0 - self.y, height))
+    }
+}
+
+public struct PressureSettings: Codable, Sendable, Equatable {
+    public var preset: PressurePreset = .normal
+    public var gamma: Double = 1.0          // < 1.0 softer, > 1.0 firmer
+    public var threshold: Double = 0.008    // tip activation deadzone
+    public var maxClamp: Double = 0.98      // full pressure reach
+
+    public init(preset: PressurePreset = .normal, gamma: Double = 1.0, threshold: Double = 0.008, maxClamp: Double = 0.98) {
+        self.preset = preset
+        self.gamma = gamma
+        self.threshold = threshold
+        self.maxClamp = maxClamp
+    }
+
+    public mutating func applyPreset(_ preset: PressurePreset) {
+        self.preset = preset
+        switch preset {
+        case .soft:
+            self.gamma = 0.65
+            self.threshold = 0.005
+            self.maxClamp = 0.92
+        case .normal:
+            self.gamma = 1.0
+            self.threshold = 0.008
+            self.maxClamp = 0.98
+        case .firm:
+            self.gamma = 1.55
+            self.threshold = 0.015
+            self.maxClamp = 1.0
+        case .custom:
+            break
+        }
+    }
+}
+
+public struct PenSettings: Codable, Sendable, Equatable {
+    public var displayTarget: DisplayTarget = .main
+    public var forceProportions: Bool = true
+    public var leftHanded: Bool = false
+    public var activeArea: ActiveAreaRect = .full
+    public var smoothing: Double = 0.15          // 0.0 = raw, 0.5 = smooth
+    public var precisionScale: Double = 0.35     // precision mode slowdown
+    public var pressure: PressureSettings = PressureSettings()
+    public var lowerButton: DriverAction = .mouse(.middle)
+    public var upperButton: DriverAction = .mouse(.right)
+    public var hoverClick: Bool = true
+    public var eraserBehavior: EraserBehavior = .nativeEraser
+    public var emitTabletPointerEvents: Bool = true
+
+    public init() {}
+}
+
+public struct RingModeConfig: Codable, Sendable, Equatable, Identifiable {
+    public var id: Int
+    public var nameKey: String
+    public var customName: String?
+    public var clockwise: DriverAction
+    public var counterClockwise: DriverAction
+    /// Number of raw ring ticks (out of 72 per revolution) per step trigger
+    public var stepTicks: Int
+
+    public init(id: Int, nameKey: String, customName: String? = nil, clockwise: DriverAction, counterClockwise: DriverAction, stepTicks: Int = 3) {
+        self.id = id
+        self.nameKey = nameKey
+        self.customName = customName
+        self.clockwise = clockwise
+        self.counterClockwise = counterClockwise
+        self.stepTicks = stepTicks
+    }
+
+    @MainActor
+    public func displayName(l10n: L10n = .shared) -> String {
+        if let customName, !customName.isEmpty {
+            return customName
+        }
+        return l10n.t(nameKey)
+    }
+}
+
+public struct PadSettings: Codable, Sendable, Equatable {
+    /// 6 ExpressKeys for PTH-451 (index 0..5, top to bottom)
+    public var expressKeys: [DriverAction]
+    public var capacitiveHUDEnabled: Bool = true
+    public var ledBrightness: LEDBrightness = .medium
+    public var activeRingModeIndex: Int = 0
+    public var ringModes: [RingModeConfig]
+
+    public init(
+        expressKeys: [DriverAction],
+        capacitiveHUDEnabled: Bool = true,
+        ledBrightness: LEDBrightness = .medium,
+        activeRingModeIndex: Int = 0,
+        ringModes: [RingModeConfig]
+    ) {
+        self.expressKeys = expressKeys
+        self.capacitiveHUDEnabled = capacitiveHUDEnabled
+        self.ledBrightness = ledBrightness
+        self.activeRingModeIndex = activeRingModeIndex
+        self.ringModes = ringModes
+    }
+}
+
+public struct TouchSettings: Codable, Sendable, Equatable {
+    public var enabled: Bool = true
+    public var palmRejectionCooldownMs: Int = 300
+    public var pointerSpeed: Double = 1.15
+    public var naturalScrolling: Bool = true
+    public var scrollSpeed: Double = 1.0
+    public var scrollMomentum: Bool = true
+    public var tapToClick: Bool = true
+    public var doubleTapDrag: Bool = true
+    public var twoFingerTapRightClick: Bool = true
+    public var pinchZoomMode: PinchZoomMode = .nativeMagnify
+    public var pinchSensitivity: Double = 1.0
+    public var rotateEnabled: Bool = true
+    public var rotateSensitivity: Double = 1.0
+    public var threeFingerDrag: Bool = false
+    public var threeFingerTap: DriverAction = .mouse(.middle)
+    public var threeFingerSwipeUp: DriverAction = .special(.missionControl)
+    public var threeFingerSwipeDown: DriverAction = .special(.appExpose)
+    public var threeFingerSwipeLeft: DriverAction = .special(.spaceRight)
+    public var threeFingerSwipeRight: DriverAction = .special(.spaceLeft)
+    public var fourFingerTap: DriverAction = .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])
+
+    public init() {}
+}
+
+public struct AppProfile: Codable, Sendable, Equatable, Identifiable {
+    public var id: UUID
+    public var nameKey: String?
+    public var customName: String?
+    public var bundleIdentifiers: [String]
+    public var isDefault: Bool
+    public var pen: PenSettings
+    public var pad: PadSettings
+    public var touch: TouchSettings
+
+    public init(
+        id: UUID = UUID(),
+        nameKey: String? = nil,
+        customName: String? = nil,
+        bundleIdentifiers: [String] = [],
+        isDefault: Bool = false,
+        pen: PenSettings = PenSettings(),
+        pad: PadSettings,
+        touch: TouchSettings = TouchSettings()
+    ) {
+        self.id = id
+        self.nameKey = nameKey
+        self.customName = customName
+        self.bundleIdentifiers = bundleIdentifiers
+        self.isDefault = isDefault
+        self.pen = pen
+        self.pad = pad
+        self.touch = touch
+    }
+
+    @MainActor
+    public func displayName(l10n: L10n = .shared) -> String {
+        if let customName, !customName.isEmpty {
+            return customName
+        }
+        if let nameKey {
+            return l10n.t(nameKey)
+        }
+        return l10n.t("profiles.default_name")
+    }
+}
+
+public struct DriverConfig: Codable, Sendable, Equatable {
+    public var language: AppLanguage = .system
+    public var autoSwitchProfiles: Bool = true
+    public var launchAtLogin: Bool = false
+    public var profiles: [AppProfile]
+
+    public init(
+        language: AppLanguage = .system,
+        autoSwitchProfiles: Bool = true,
+        launchAtLogin: Bool = false,
+        profiles: [AppProfile] = DriverConfig.builtInProfiles()
+    ) {
+        self.language = language
+        self.autoSwitchProfiles = autoSwitchProfiles
+        self.launchAtLogin = launchAtLogin
+        self.profiles = profiles
+    }
+
+    public static func defaultRingModes() -> [RingModeConfig] {
+        [
+            RingModeConfig(
+                id: 0,
+                nameKey: "ring.mode.brush_size",
+                clockwise: .keyCombo(keyCode: UInt16(kVK_ANSI_RightBracket), modifiers: []),
+                counterClockwise: .keyCombo(keyCode: UInt16(kVK_ANSI_LeftBracket), modifiers: []),
+                stepTicks: 3
+            ),
+            RingModeConfig(
+                id: 1,
+                nameKey: "ring.mode.zoom",
+                clockwise: .scrollZoom(.zoomIn),
+                counterClockwise: .scrollZoom(.zoomOut),
+                stepTicks: 3
+            ),
+            RingModeConfig(
+                id: 2,
+                nameKey: "ring.mode.scroll",
+                clockwise: .scrollZoom(.scrollDown),
+                counterClockwise: .scrollZoom(.scrollUp),
+                stepTicks: 2
+            ),
+            RingModeConfig(
+                id: 3,
+                nameKey: "ring.mode.undo_redo",
+                clockwise: .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command, .shift]),
+                counterClockwise: .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command]),
+                stepTicks: 5
+            )
+        ]
+    }
+
+    public static func builtInProfiles() -> [AppProfile] {
+        // 1. Default macOS Profile
+        let defaultPad = PadSettings(
+            expressKeys: [
+                .modifierHold(.shift),
+                .modifierHold(.option),
+                .modifierHold(.command),
+                .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command]),
+                .special(.precisionMode),
+                .special(.toggleTouch)
+            ],
+            ringModes: defaultRingModes()
+        )
+        var defaultPen = PenSettings()
+        defaultPen.lowerButton = .mouse(.middle)
+        defaultPen.upperButton = .mouse(.right)
+
+        let defaultProfile = AppProfile(
+            nameKey: "profiles.default_name",
+            bundleIdentifiers: [],
+            isDefault: true,
+            pen: defaultPen,
+            pad: defaultPad,
+            touch: TouchSettings()
+        )
+
+        // 2. 3DCoat / 3DCoatTextura Profile (tailored for sculpting & painting)
+        var coatPen = PenSettings()
+        coatPen.lowerButton = .mouse(.middle) // Pan / Orbit with Alt
+        coatPen.upperButton = .mouse(.right)  // Brush radius/depth drag in 3DCoat
+        coatPen.hoverClick = true
+        coatPen.forceProportions = true
+
+        let coatPad = PadSettings(
+            expressKeys: [
+                .modifierHold(.shift),                                                  // Key 1: Smooth brush
+                .modifierHold(.option),                                                 // Key 2: Orbit / Camera
+                .modifierHold(.control),                                                // Key 3: Invert brush / subtract
+                .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command]),          // Key 4: Undo
+                .keyCombo(keyCode: UInt16(kVK_Space), modifiers: []),                   // Key 5: Quick tool menu
+                .special(.toggleTouch)                                                  // Key 6: Toggle Touch
+            ],
+            ringModes: [
+                RingModeConfig(
+                    id: 0,
+                    nameKey: "ring.mode.brush_size",
+                    clockwise: .keyCombo(keyCode: UInt16(kVK_ANSI_RightBracket), modifiers: []),
+                    counterClockwise: .keyCombo(keyCode: UInt16(kVK_ANSI_LeftBracket), modifiers: []),
+                    stepTicks: 2
+                ),
+                RingModeConfig(
+                    id: 1,
+                    nameKey: "ring.mode.zoom",
+                    clockwise: .scrollZoom(.scrollUp),
+                    counterClockwise: .scrollZoom(.scrollDown),
+                    stepTicks: 2
+                ),
+                RingModeConfig(
+                    id: 2,
+                    nameKey: "ring.mode.depth",
+                    clockwise: .keyCombo(keyCode: UInt16(kVK_ANSI_Period), modifiers: []),
+                    counterClockwise: .keyCombo(keyCode: UInt16(kVK_ANSI_Comma), modifiers: []),
+                    stepTicks: 3
+                ),
+                RingModeConfig(
+                    id: 3,
+                    nameKey: "ring.mode.undo_redo",
+                    clockwise: .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command, .shift]),
+                    counterClockwise: .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command]),
+                    stepTicks: 5
+                )
+            ]
+        )
+        var coatTouch = TouchSettings()
+        coatTouch.pinchZoomMode = .nativeMagnify
+        coatTouch.palmRejectionCooldownMs = 350
+
+        let coatProfile = AppProfile(
+            nameKey: "profiles.3dcoat_name",
+            bundleIdentifiers: ["com.Pilgway.-DCoat", "com.pilgway.3DCoat", "com.Pilgway.3DCoat"],
+            isDefault: false,
+            pen: coatPen,
+            pad: coatPad,
+            touch: coatTouch
+        )
+
+        // 3. Blender Profile
+        var blenderPen = PenSettings()
+        blenderPen.lowerButton = .mouse(.middle)
+        blenderPen.upperButton = .mouse(.right)
+        blenderPen.hoverClick = true
+
+        let blenderPad = PadSettings(
+            expressKeys: [
+                .modifierHold(.shift),
+                .modifierHold(.control),
+                .modifierHold(.option),
+                .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command]),
+                .keyCombo(keyCode: UInt16(kVK_ANSI_F), modifiers: []),
+                .special(.toggleTouch)
+            ],
+            ringModes: defaultRingModes()
+        )
+        let blenderProfile = AppProfile(
+            nameKey: "profiles.blender_name",
+            bundleIdentifiers: ["org.blenderfoundation.blender"],
+            isDefault: false,
+            pen: blenderPen,
+            pad: blenderPad,
+            touch: TouchSettings()
+        )
+
+        // 4. Adobe Photoshop Profile
+        var psPen = PenSettings()
+        psPen.lowerButton = .mouse(.right)
+        psPen.upperButton = .keyCombo(keyCode: UInt16(kVK_Space), modifiers: [])
+        psPen.hoverClick = true
+
+        let psPad = PadSettings(
+            expressKeys: [
+                .modifierHold(.shift),
+                .modifierHold(.option),
+                .keyCombo(keyCode: UInt16(kVK_Space), modifiers: []),
+                .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command]),
+                .special(.precisionMode),
+                .special(.toggleTouch)
+            ],
+            ringModes: defaultRingModes()
+        )
+        let psProfile = AppProfile(
+            nameKey: "profiles.photoshop_name",
+            bundleIdentifiers: ["com.adobe.Photoshop"],
+            isDefault: false,
+            pen: psPen,
+            pad: psPad,
+            touch: TouchSettings()
+        )
+
+        return [defaultProfile, coatProfile, blenderProfile, psProfile]
+    }
+}
+
+public enum ConfigStore {
+    public static var configURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = appSupport.appendingPathComponent("IntuosProDriver", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("config.json")
+    }
+
+    public static func load() -> DriverConfig {
+        let url = configURL
+        guard FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let config = try? JSONDecoder().decode(DriverConfig.self, from: data),
+              !config.profiles.isEmpty else {
+            let defaults = DriverConfig()
+            save(defaults)
+            return defaults
+        }
+        return config
+    }
+
+    public static func save(_ config: DriverConfig) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(config) {
+            try? data.write(to: configURL, options: .atomic)
+        }
+    }
+}

@@ -1,0 +1,294 @@
+import XCTest
+import CoreGraphics
+@testable import IntuosProCore
+
+final class MockGestureSink: GestureActionSink, @unchecked Sendable {
+    var cursorMoves: [(Double, Double, Bool)] = []
+    var clicks: [(MouseButtonAction, Int64)] = []
+    var buttonChanges: [(MouseButtonAction, Bool)] = []
+    var scrolls: [(Double, Double, GesturePhase, GesturePhase)] = []
+    var magnifies: [(Double, GesturePhase, PinchZoomMode)] = []
+    var rotates: [(Double, GesturePhase)] = []
+    var triggeredActions: [DriverAction] = []
+
+    func gestureMoveCursor(dx: Double, dy: Double, draggingLeft: Bool) {
+        cursorMoves.append((dx, dy, draggingLeft))
+    }
+    func gestureMouseButton(_ button: MouseButtonAction, pressed: Bool) {
+        buttonChanges.append((button, pressed))
+    }
+    func gestureClick(_ button: MouseButtonAction, clickCount: Int64) {
+        clicks.append((button, clickCount))
+    }
+    func gestureScroll(dx: Double, dy: Double, phase: GesturePhase, momentumPhase: GesturePhase) {
+        scrolls.append((dx, dy, phase, momentumPhase))
+    }
+    func gestureMagnify(delta: Double, phase: GesturePhase, mode: PinchZoomMode) {
+        magnifies.append((delta, phase, mode))
+    }
+    func gestureRotate(degreesDelta: Double, phase: GesturePhase) {
+        rotates.append((degreesDelta, phase))
+    }
+    func gestureTriggerAction(_ action: DriverAction) {
+        triggeredActions.append(action)
+    }
+}
+
+final class ProtocolParserTests: XCTestCase {
+
+    // MARK: - PenParser Tests
+
+    func testPenProximityEnterPenAndEraser() {
+        let parser = PenParser()
+
+        // Tool ID 0x0823 (Intuos Grip Pen): data[2] = 0x82, data[3] high nibble = 0x3
+        let penEnter: [UInt8] = [0x02, 0xC2, 0x82, 0x30, 0x12, 0x34, 0x56, 0x70, 0x00, 0x00]
+        let ev1 = penEnter.withUnsafeBufferPointer { parser.parse($0) }
+        guard case .proximityEnter(let toolID, _, let kind) = ev1 else {
+            return XCTFail("Expected proximityEnter")
+        }
+        XCTAssertEqual(toolID & 0x0FFF, 0x0823)
+        XCTAssertEqual(kind, .pen)
+
+        // Tool ID 0x082A (Intuos Grip Pen Eraser)
+        let eraserEnter: [UInt8] = [0x02, 0xC2, 0x82, 0xA0, 0x12, 0x34, 0x56, 0x70, 0x00, 0x00]
+        let ev2 = eraserEnter.withUnsafeBufferPointer { parser.parse($0) }
+        guard case .proximityEnter(let eraserID, _, let eraserKind) = ev2 else {
+            return XCTFail("Expected eraser proximityEnter")
+        }
+        XCTAssertEqual(eraserID & 0x0FFF, 0x082A)
+        XCTAssertEqual(eraserKind, .eraser)
+
+        // Leave proximity
+        let leave: [UInt8] = [0x02, 0x80, 0, 0, 0, 0, 0, 0, 0, 0]
+        let ev3 = leave.withUnsafeBufferPointer { parser.parse($0) }
+        guard case .proximityLeave = ev3 else {
+            return XCTFail("Expected proximityLeave")
+        }
+        XCTAssertFalse(parser.inProximity)
+    }
+
+    func testPenCoordinatesPressureTiltButtons() {
+        let parser = PenParser()
+
+        // Encode X = 15748 (0x3D84), Y = 9842 (0x2672), Pressure = 1025 (0b10000000001 -> high10=512, lsb=1)
+        // TiltX = +32 (raw 96 = 0b1100000), TiltY = -32 (raw 32 = 0b0100000)
+        // Distance = 12 (0b001100), Lower button ON (bit 1), Upper button OFF
+        let x = 15749 // odd -> bit 0 goes to data[9] bit 1
+        let y = 9843  // odd -> bit 0 goes to data[9] bit 0
+        let pressure = 1025 // lsb = 1 -> data[1] bit 0
+        let pHigh10 = pressure >> 1 // 512 = 0b1000000000
+        let tiltXRaw = 64 + 32 // 96 = 0b1100000
+        let tiltYRaw = 64 - 32 // 32 = 0b0100000
+        let distance = 12
+
+        let b1: UInt8 = 0xA0 | 0x02 | UInt8(pressure & 1) // standard pen + lower button + pressure LSB
+        let b2: UInt8 = UInt8((x >> 9) & 0xFF)
+        let b3: UInt8 = UInt8((x >> 1) & 0xFF)
+        let b4: UInt8 = UInt8((y >> 9) & 0xFF)
+        let b5: UInt8 = UInt8((y >> 1) & 0xFF)
+        let b6: UInt8 = UInt8((pHigh10 >> 2) & 0xFF)
+        let b7: UInt8 = UInt8(((pHigh10 & 0x03) << 6) | ((tiltXRaw >> 1) & 0x3F))
+        let b8: UInt8 = UInt8(((tiltXRaw & 0x01) << 7) | (tiltYRaw & 0x7F))
+        let b9: UInt8 = UInt8((distance << 2) | ((x & 1) << 1) | (y & 1))
+
+        let pkt: [UInt8] = [0x02, b1, b2, b3, b4, b5, b6, b7, b8, b9]
+        let ev = pkt.withUnsafeBufferPointer { parser.parse($0, pressureMax: 2047) }
+        guard case .sample(let s) = ev else {
+            return XCTFail("Expected pen sample")
+        }
+        XCTAssertEqual(s.rawX, x)
+        XCTAssertEqual(s.rawY, y)
+        XCTAssertEqual(s.pressure, pressure)
+        XCTAssertEqual(s.tiltX, 0.5, accuracy: 0.01)
+        XCTAssertEqual(s.tiltY, -0.5, accuracy: 0.01)
+        XCTAssertEqual(s.distance, distance)
+        XCTAssertTrue(s.lowerButton)
+        XCTAssertFalse(s.upperButton)
+    }
+
+    // MARK: - PadParser Tests
+
+    func testPadExpressKeysAndRingWrapAround() {
+        let parser = PadParser()
+
+        // Press ExpressKey 1 (bit 0) and capacitive hover on Key 2 (bit 1), ring touch at pos 70
+        let p1: [UInt8] = [0x03, 0x00, 0x80 | 70, 0x00, 0x01, 0x02, 0, 0, 0, 0]
+        let ev1 = p1.withUnsafeBufferPointer { parser.parse($0, expressKeyCount: 6, stepTicks: 2) }
+        XCTAssertTrue(ev1.contains(.expressKeyChanged(index: 0, pressed: true)))
+        XCTAssertTrue(ev1.contains(.capacitiveHoverChanged(mask: 0x02)))
+
+        // Spin clockwise across wrap-around: 70 -> 1 (delta = +3, stepTicks = 2 -> 1 CW step)
+        let p2: [UInt8] = [0x03, 0x00, 0x80 | 1, 0x00, 0x01, 0x02, 0, 0, 0, 0]
+        let ev2 = p2.withUnsafeBufferPointer { parser.parse($0, expressKeyCount: 6, stepTicks: 2) }
+        XCTAssertTrue(ev2.contains(.ringStep(clockwise: true, steps: 1)))
+
+        // Spin counter-clockwise across wrap-around: 1 -> 69 (delta = -4, accumulator +1-4=-3 -> 1 CCW step)
+        let p3: [UInt8] = [0x03, 0x00, 0x80 | 69, 0x01, 0x00, 0x00, 0, 0, 0, 0]
+        let ev3 = p3.withUnsafeBufferPointer { parser.parse($0, expressKeyCount: 6, stepTicks: 2) }
+        XCTAssertTrue(ev3.contains(.ringStep(clockwise: false, steps: 1)))
+        XCTAssertTrue(ev3.contains(.ringButtonChanged(pressed: true)))
+        XCTAssertTrue(ev3.contains(.expressKeyChanged(index: 0, pressed: false)))
+    }
+
+    // MARK: - TouchParser Tests
+
+    func testTouchParserMultiFinger() {
+        let parser = TouchParser()
+
+        // Build 64-byte wacom_bpt3_touch packet with 2 active fingers (IDs 2 and 3)
+        var pkt = [UInt8](repeating: 0, count: 64)
+        pkt[0] = 0x02
+        pkt[1] = 2 // 2 sub-messages
+
+        // Finger 1: id=2, active, x=2048 (0x800), y=1024 (0x400)
+        pkt[2] = 2
+        pkt[3] = 0x80
+        pkt[4] = 0x80 // high 8 bits of 0x800
+        pkt[5] = 0x40 // high 8 bits of 0x400
+        pkt[6] = 0x00 // low nibbles 0, 0
+        pkt[7] = 10
+        pkt[8] = 12
+
+        // Finger 2: id=3, active, x=3075 (0xC03), y=2053 (0x805)
+        pkt[10] = 3
+        pkt[11] = 0x80
+        pkt[12] = 0xC0
+        pkt[13] = 0x80
+        pkt[14] = 0x35 // low nibble X=3, low nibble Y=5
+        pkt[15] = 8
+        pkt[16] = 9
+
+        let frame = pkt.withUnsafeBufferPointer { parser.parse($0, xMax: 4096, yMax: 4096, timestamp: 100.0) }
+        XCTAssertEqual(frame?.contacts.count, 2)
+        XCTAssertEqual(frame?.contacts[0].id, 2)
+        XCTAssertEqual(frame?.contacts[0].rawX, 2048)
+        XCTAssertEqual(frame?.contacts[0].rawY, 1024)
+        XCTAssertEqual(frame?.contacts[1].id, 3)
+        XCTAssertEqual(frame?.contacts[1].rawX, 3075)
+        XCTAssertEqual(frame?.contacts[1].rawY, 2053)
+    }
+
+    // MARK: - PressureCurve & CoordinateMapper Tests
+
+    func testPressureCurveSoftNormalFirm() {
+        var soft = PressureSettings()
+        soft.applyPreset(.soft)
+        var normal = PressureSettings()
+        normal.applyPreset(.normal)
+        var firm = PressureSettings()
+        firm.applyPreset(.firm)
+
+        let pSoft = PressureCurve.evaluate(raw: 1024, maxRaw: 2047, settings: soft)
+        let pNorm = PressureCurve.evaluate(raw: 1024, maxRaw: 2047, settings: normal)
+        let pFirm = PressureCurve.evaluate(raw: 1024, maxRaw: 2047, settings: firm)
+
+        XCTAssertGreaterThan(pSoft, pNorm)
+        XCTAssertGreaterThan(pNorm, pFirm)
+        XCTAssertEqual(PressureCurve.evaluate(raw: 0, maxRaw: 2047, settings: normal), 0.0)
+        XCTAssertEqual(PressureCurve.evaluate(raw: 2047, maxRaw: 2047, settings: normal), 1.0)
+    }
+
+    func testCoordinateMapperLeftHandedAndProportions() {
+        let mapper = CoordinateMapper()
+        var settings = PenSettings()
+        settings.smoothing = 0
+        settings.forceProportions = true
+        settings.leftHanded = false
+
+        let bounds = CGRect(x: 0, y: 0, width: 1600, height: 1000) // exact 1.6 aspect matching PTH-451
+        let center = mapper.mapToScreen(
+            rawX: TabletSpec.intuosProSmall.xMax / 2,
+            rawY: TabletSpec.intuosProSmall.yMax / 2,
+            spec: .intuosProSmall,
+            settings: settings,
+            precisionMode: false,
+            overrideScreenBounds: bounds
+        )
+        XCTAssertEqual(center.screenPoint.x, 800, accuracy: 2.0)
+        XCTAssertEqual(center.screenPoint.y, 500, accuracy: 2.0)
+
+        // Left-handed top-left maps to bottom-right
+        settings.leftHanded = true
+        let corner = mapper.mapToScreen(
+            rawX: 0,
+            rawY: 0,
+            spec: .intuosProSmall,
+            settings: settings,
+            precisionMode: false,
+            overrideScreenBounds: bounds
+        )
+        XCTAssertEqual(corner.screenPoint.x, 1599, accuracy: 2.0)
+        XCTAssertEqual(corner.screenPoint.y, 999, accuracy: 2.0)
+    }
+
+    // MARK: - GestureEngine Tests
+
+    func testGestureEnginePalmRejectionAndTwoFingerTapAndPinch() {
+        let engine = GestureEngine()
+        let sink = MockGestureSink()
+        engine.sink = sink
+        let settings = TouchSettings()
+
+        // 1. Palm rejection during pen proximity
+        engine.notifyPenProximity(inProximity: true, now: 10.0)
+        let f1 = TouchFrame(contacts: [
+            TouchContact(id: 2, rawX: 2000, rawY: 2000, xMax: 4096, yMax: 4096, width: 8, height: 8, timestamp: 10.05)
+        ], timestamp: 10.05)
+        engine.processFrame(f1, settings: settings)
+        engine.processFrame(TouchFrame(contacts: [], timestamp: 10.10), settings: settings)
+        XCTAssertTrue(sink.clicks.isEmpty)
+
+        // Leave pen proximity and wait past cooldown (300ms)
+        engine.notifyPenProximity(inProximity: false, now: 10.15)
+
+        // 2. Two-finger tap -> Right Click
+        let t0 = 11.0
+        let twoDown = TouchFrame(contacts: [
+            TouchContact(id: 2, rawX: 1800, rawY: 2000, xMax: 4096, yMax: 4096, width: 8, height: 8, timestamp: t0),
+            TouchContact(id: 3, rawX: 2200, rawY: 2000, xMax: 4096, yMax: 4096, width: 8, height: 8, timestamp: t0)
+        ], timestamp: t0)
+        engine.processFrame(twoDown, settings: settings)
+        engine.processFrame(TouchFrame(contacts: [], timestamp: t0 + 0.08), settings: settings)
+        XCTAssertEqual(sink.clicks.count, 1)
+        XCTAssertEqual(sink.clicks[0].0, .right)
+
+        // 3. Two-finger pinch -> Native Magnify
+        let p0 = 12.0
+        engine.processFrame(TouchFrame(contacts: [
+            TouchContact(id: 2, rawX: 1900, rawY: 2000, xMax: 4096, yMax: 4096, width: 8, height: 8, timestamp: p0),
+            TouchContact(id: 3, rawX: 2100, rawY: 2000, xMax: 4096, yMax: 4096, width: 8, height: 8, timestamp: p0)
+        ], timestamp: p0), settings: settings)
+        engine.processFrame(TouchFrame(contacts: [
+            TouchContact(id: 2, rawX: 1600, rawY: 2000, xMax: 4096, yMax: 4096, width: 8, height: 8, timestamp: p0 + 0.05),
+            TouchContact(id: 3, rawX: 2400, rawY: 2000, xMax: 4096, yMax: 4096, width: 8, height: 8, timestamp: p0 + 0.05)
+        ], timestamp: p0 + 0.05), settings: settings)
+        engine.processFrame(TouchFrame(contacts: [
+            TouchContact(id: 2, rawX: 1400, rawY: 2000, xMax: 4096, yMax: 4096, width: 8, height: 8, timestamp: p0 + 0.10),
+            TouchContact(id: 3, rawX: 2600, rawY: 2000, xMax: 4096, yMax: 4096, width: 8, height: 8, timestamp: p0 + 0.10)
+        ], timestamp: p0 + 0.10), settings: settings)
+        engine.processFrame(TouchFrame(contacts: [], timestamp: p0 + 0.15), settings: settings)
+
+        XCTAssertTrue(sink.magnifies.contains(where: { $0.1 == .began }))
+        XCTAssertTrue(sink.magnifies.contains(where: { $0.1 == .changed && $0.0 > 0 }))
+        XCTAssertTrue(sink.magnifies.contains(where: { $0.1 == .ended }))
+    }
+
+    // MARK: - L10n Tests
+
+    @MainActor
+    func testLocalizationFRAndENAndPluralization() {
+        let l10n = L10n()
+        l10n.setLanguage(.fr)
+        XCTAssertEqual(l10n.t("tab.pen"), "Stylet")
+        XCTAssertEqual(l10n.plural("overview.fingers", count: 0), "Aucun doigt")
+        XCTAssertEqual(l10n.plural("overview.fingers", count: 1), "1 doigt")
+        XCTAssertEqual(l10n.plural("overview.fingers", count: 3), "3 doigts")
+
+        l10n.setLanguage(.en)
+        XCTAssertEqual(l10n.t("tab.pen"), "Stylus")
+        XCTAssertEqual(l10n.plural("overview.fingers", count: 0), "No fingers")
+        XCTAssertEqual(l10n.plural("overview.fingers", count: 1), "1 finger")
+        XCTAssertEqual(l10n.plural("overview.fingers", count: 4), "4 fingers")
+    }
+}
