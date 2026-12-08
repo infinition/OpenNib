@@ -61,7 +61,7 @@ public final class GestureEngine: @unchecked Sendable {
     private var scrollVelX: Double = 0
     private var scrollVelY: Double = 0
     private var momentumTimer: DispatchSourceTimer?
-    private let momentumQueue = DispatchQueue(label: "com.infinition.IntuosProDriver.Momentum", qos: .userInteractive)
+    private let momentumQueue = DispatchQueue(label: "com.infinition.OpenNib.Momentum", qos: .userInteractive)
 
     // Palm rejection
     private var penInProximity: Bool = false

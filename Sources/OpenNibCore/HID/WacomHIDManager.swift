@@ -96,7 +96,7 @@ public final class WacomHIDManager: @unchecked Sendable {
         let thread = Thread { [weak self] in
             self?.runHIDLoop()
         }
-        thread.name = "com.infinition.IntuosProDriver.HID"
+        thread.name = "com.infinition.OpenNib.HID"
         thread.qualityOfService = .userInteractive
         hidThread = thread
         thread.start()

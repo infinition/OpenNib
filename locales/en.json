@@ -1,6 +1,6 @@
 {
-  "app.name": "Intuos Pro Driver",
-  "app.subtitle": "Native macOS driver for Wacom Intuos Pro",
+  "app.name": "OpenNib",
+  "app.subtitle": "Native macOS driver for legacy USB and wireless pen tablets",
 
   "menu.status.connected": "Connected: {model}",
   "menu.status.disconnected": "Tablet not detected",
@@ -11,7 +11,7 @@
   "menu.reconnect": "Reset USB connection",
   "menu.permissions": "Grant Accessibility Permission...",
   "menu.launch_at_login": "Launch at Login",
-  "menu.quit": "Quit Intuos Pro Driver",
+  "menu.quit": "Quit OpenNib",
 
   "tab.overview": "Overview",
   "tab.pen": "Stylus",

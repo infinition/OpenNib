@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="IntuosProDriver"
-BUNDLE_ID="com.infinition.IntuosProDriver"
+APP_NAME="OpenNib"
+BUNDLE_ID="com.infinition.OpenNib"
 VERSION="${VERSION:-1.0.0}"
 DIST_DIR="$ROOT_DIR/dist"
 DIST_APP="$DIST_DIR/${APP_NAME}.app"
@@ -22,7 +22,7 @@ fi
 
 echo "Generating app icon..."
 mkdir -p "$ROOT_DIR/.github" "$DIST_DIR"
-ICON_PNG="$ROOT_DIR/.github/icon.png"
+ICON_PNG="$ROOT_DIR/.github/opennib.png"
 if [ ! -f "$ICON_PNG" ] || [ "${REGENERATE_ICON:-0}" = "1" ]; then
     swift "$ROOT_DIR/scripts/generate_icon.swift" "$ICON_PNG"
 fi
@@ -55,7 +55,7 @@ cat > "$DIST_APP/Contents/Info.plist" <<EOF
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Intuos Pro Driver</string>
+    <string>OpenNib</string>
     <key>CFBundleExecutable</key>
     <string>${APP_NAME}</string>
     <key>CFBundleIconFile</key>
@@ -84,7 +84,6 @@ cat > "$DIST_APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# Ad-hoc sign (or sign with CODESIGN_IDENTITY if provided in CI)
 SIGN_ID="${CODESIGN_IDENTITY:--}"
 codesign --force --deep --sign "$SIGN_ID" --identifier "$BUNDLE_ID" "$DIST_APP"
 
@@ -97,14 +96,17 @@ for arg in "$@"; do
     elif [ "$arg" = "--dmg" ]; then
         DMG_STAGE="$DIST_DIR/dmg_stage"
         DMG_OUT="$DIST_DIR/${APP_NAME}-${VERSION}-macos-arm64.dmg"
-        rm -rf "$DMG_STAGE" "$DMG_OUT"
+        ZIP_OUT="$DIST_DIR/${APP_NAME}-${VERSION}-macos-arm64.zip"
+        rm -rf "$DMG_STAGE" "$DMG_OUT" "$ZIP_OUT"
         mkdir -p "$DMG_STAGE"
         cp -R "$DIST_APP" "$DMG_STAGE/"
         ln -s /Applications "$DMG_STAGE/Applications"
-        hdiutil create -volname "Intuos Pro Driver" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT" >/dev/null
+        hdiutil create -volname "OpenNib" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT" >/dev/null
         rm -rf "$DMG_STAGE"
-        shasum -a 256 "$DMG_OUT" > "${DMG_OUT}.sha256"
+        ditto -c -k --sequesterRsrc --keepParent "$DIST_APP" "$ZIP_OUT"
+        shasum -a 256 "$DMG_OUT" "$ZIP_OUT" > "$DIST_DIR/checksums-sha256.txt"
         echo "Built DMG: ${DMG_OUT}"
+        echo "Built ZIP: ${ZIP_OUT}"
     fi
 done
 

@@ -1,6 +1,6 @@
 import XCTest
 import CoreGraphics
-@testable import IntuosProCore
+@testable import OpenNibCore
 
 final class MockGestureSink: GestureActionSink, @unchecked Sendable {
     var cursorMoves: [(Double, Double, Bool)] = []

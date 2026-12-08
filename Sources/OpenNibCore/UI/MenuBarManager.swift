@@ -174,7 +174,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 }
 
 public enum LaunchAgentHelper {
-    private static let label = "com.infinition.IntuosProDriver"
+    private static let label = "com.infinition.OpenNib"
 
     private static var plistURL: URL {
         FileManager.default.homeDirectoryForCurrentUser

@@ -42,9 +42,10 @@ public struct ControlCenterView: View {
     @State private var editingProfileID: UUID
     @State private var clearCanvasTrigger: Int = 0
 
-    public init(controller: DriverController) {
+    public init(controller: DriverController, initialTab: ControlTab = .overview) {
         self.controller = controller
         self.telemetry = controller.telemetry
+        self._selectedTab = State(initialValue: initialTab)
         let cfg = controller.currentConfig()
         self._config = State(initialValue: cfg)
         self._editingProfileID = State(initialValue: controller.currentProfile().id)
@@ -811,7 +812,7 @@ public struct ControlCenterView: View {
     private func exportConfigFromPanel() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "IntuosProDriver-config.json"
+        panel.nameFieldStringValue = "OpenNib-config.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try controller.exportConfiguration(to: url)

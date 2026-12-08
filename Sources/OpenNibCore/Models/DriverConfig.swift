@@ -524,7 +524,7 @@ public struct DriverConfig: Codable, Sendable, Equatable {
 public enum ConfigStore {
     public static var configURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = appSupport.appendingPathComponent("IntuosProDriver", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("OpenNib", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("config.json")
     }
@@ -561,7 +561,7 @@ public enum ConfigStore {
         let data = try Data(contentsOf: url)
         let decoded = try JSONDecoder().decode(DriverConfig.self, from: data)
         guard !decoded.profiles.isEmpty else {
-            throw NSError(domain: "IntuosProDriver", code: 1)
+            throw NSError(domain: "OpenNib", code: 1)
         }
         return decoded
     }

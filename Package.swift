@@ -2,18 +2,18 @@
 import PackageDescription
 
 let package = Package(
-    name: "IntuosProDriver",
+    name: "OpenNib",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .library(name: "IntuosProCore", targets: ["IntuosProCore"]),
-        .executable(name: "IntuosProDriver", targets: ["IntuosProDriver"])
+        .library(name: "OpenNibCore", targets: ["OpenNibCore"]),
+        .executable(name: "OpenNib", targets: ["OpenNib"])
     ],
     targets: [
         .target(
-            name: "IntuosProCore",
-            path: "Sources/IntuosProDriver",
+            name: "OpenNibCore",
+            path: "Sources/OpenNibCore",
             linkerSettings: [
                 .linkedFramework("IOKit"),
                 .linkedFramework("CoreGraphics"),
@@ -24,14 +24,14 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "IntuosProDriver",
-            dependencies: ["IntuosProCore"],
-            path: "Sources/IntuosProApp"
+            name: "OpenNib",
+            dependencies: ["OpenNibCore"],
+            path: "Sources/OpenNibApp"
         ),
         .testTarget(
-            name: "IntuosProDriverTests",
-            dependencies: ["IntuosProCore"],
-            path: "Tests/IntuosProDriverTests"
+            name: "OpenNibTests",
+            dependencies: ["OpenNibCore"],
+            path: "Tests/OpenNibTests"
         )
     ]
 )
