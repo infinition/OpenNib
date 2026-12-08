@@ -101,20 +101,26 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
     @MainActor
     public func updateConfig(_ mutate: (inout DriverConfig) -> Void) {
         stateLock.lock()
-        mutate(&config)
-        let updatedConfig = config
-        if let updatedActive = config.profiles.first(where: { $0.id == activeProfile.id }) {
-            activeProfile = updatedActive
-        } else if let def = config.profiles.first(where: { $0.isDefault }) ?? config.profiles.first {
-            activeProfile = def
-        }
-        let newActive = activeProfile
+        var copy = config
+        let currentActiveID = activeProfile.id
         stateLock.unlock()
 
-        ConfigStore.save(updatedConfig)
-        L10n.shared.setLanguage(updatedConfig.language)
+        mutate(&copy)
+
+        let newActive = copy.profiles.first(where: { $0.id == currentActiveID })
+            ?? copy.profiles.first(where: { $0.isDefault })
+            ?? copy.profiles[0]
+
+        stateLock.lock()
+        config = copy
+        activeProfile = newActive
+        stateLock.unlock()
+
+        ConfigStore.save(copy)
+        L10n.shared.setLanguage(copy.language)
         telemetry.activeProfileID = newActive.id
         telemetry.activeRingModeIndex = newActive.pad.activeRingModeIndex
+        telemetry.configRevision += 1
         syncLEDs()
     }
 
@@ -135,9 +141,10 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
 
     @MainActor
     public func toggleTouchEnabled() {
+        let targetID = currentProfile().id
         var newState = false
         updateConfig { cfg in
-            if let idx = cfg.profiles.firstIndex(where: { $0.id == self.currentProfile().id }) {
+            if let idx = cfg.profiles.firstIndex(where: { $0.id == targetID }) {
                 cfg.profiles[idx].touch.enabled.toggle()
                 newState = cfg.profiles[idx].touch.enabled
             }
@@ -148,9 +155,10 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
 
     @MainActor
     public func cycleRingMode() {
+        let targetID = currentProfile().id
         var modeTitle = ""
         updateConfig { cfg in
-            if let idx = cfg.profiles.firstIndex(where: { $0.id == self.currentProfile().id }) {
+            if let idx = cfg.profiles.firstIndex(where: { $0.id == targetID }) {
                 let count = max(1, cfg.profiles[idx].pad.ringModes.count)
                 let next = (cfg.profiles[idx].pad.activeRingModeIndex + 1) % count
                 cfg.profiles[idx].pad.activeRingModeIndex = next
@@ -162,9 +170,10 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
 
     @MainActor
     public func setRingMode(_ index: Int) {
+        let targetID = currentProfile().id
         var modeTitle = ""
         updateConfig { cfg in
-            if let idx = cfg.profiles.firstIndex(where: { $0.id == self.currentProfile().id }) {
+            if let idx = cfg.profiles.firstIndex(where: { $0.id == targetID }) {
                 let clamped = max(0, min(cfg.profiles[idx].pad.ringModes.count - 1, index))
                 cfg.profiles[idx].pad.activeRingModeIndex = clamped
                 modeTitle = cfg.profiles[idx].pad.ringModes[clamped].displayName(l10n: L10n.shared)
@@ -175,10 +184,11 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
 
     @MainActor
     public func cycleDisplayTarget() {
+        let targetID = currentProfile().id
         let displays = CoordinateMapper.connectedDisplays()
         var label = ""
         updateConfig { cfg in
-            guard let idx = cfg.profiles.firstIndex(where: { $0.id == self.currentProfile().id }) else { return }
+            guard let idx = cfg.profiles.firstIndex(where: { $0.id == targetID }) else { return }
             let current = cfg.profiles[idx].pen.displayTarget
             var targets: [DisplayTarget] = [.main]
             for d in displays where !d.isMain {

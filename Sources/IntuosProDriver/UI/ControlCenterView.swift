@@ -91,6 +91,9 @@ public struct ControlCenterView: View {
                 editingProfileID = newID
             }
         }
+        .onChange(of: telemetry.configRevision) { _, _ in
+            config = controller.currentConfig()
+        }
     }
 
     // MARK: - Top Header Bar

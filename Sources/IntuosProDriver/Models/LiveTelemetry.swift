@@ -55,6 +55,7 @@ public final class LiveTelemetry: ObservableObject {
     @Published public var frontmostBundleID: String = ""
     @Published public var packetRateHz: Int = 0
     @Published public var precisionModeActive: Bool = false
+    @Published public var configRevision: Int = 0
 
     public init() {}
 }

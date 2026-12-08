@@ -291,4 +291,29 @@ final class ProtocolParserTests: XCTestCase {
         XCTAssertEqual(l10n.plural("overview.fingers", count: 1), "1 finger")
         XCTAssertEqual(l10n.plural("overview.fingers", count: 4), "4 fingers")
     }
+
+    @MainActor
+    func testDriverControllerConfigMutationsDoNotDeadlock() {
+        let controller = DriverController()
+        let beforeTouch = controller.currentProfile().touch.enabled
+        controller.toggleTouchEnabled()
+        XCTAssertEqual(controller.currentProfile().touch.enabled, !beforeTouch)
+        controller.toggleTouchEnabled()
+        XCTAssertEqual(controller.currentProfile().touch.enabled, beforeTouch)
+
+        let beforeRing = controller.currentProfile().pad.activeRingModeIndex
+        controller.cycleRingMode()
+        XCTAssertEqual(controller.currentProfile().pad.activeRingModeIndex, (beforeRing + 1) % 4)
+        controller.setRingMode(beforeRing)
+        XCTAssertEqual(controller.currentProfile().pad.activeRingModeIndex, beforeRing)
+
+        let origDisplay = controller.currentProfile().pen.displayTarget
+        controller.cycleDisplayTarget()
+        let activeID = controller.currentProfile().id
+        controller.updateConfig { cfg in
+            if let idx = cfg.profiles.firstIndex(where: { $0.id == activeID }) {
+                cfg.profiles[idx].pen.displayTarget = origDisplay
+            }
+        }
+    }
 }
