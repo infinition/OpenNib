@@ -17,10 +17,18 @@ public struct LiveTouchPoint: Sendable, Identifiable, Equatable {
     }
 }
 
+public enum ConnectionTransport: String, Sendable, Equatable {
+    case usb
+    case wireless
+}
+
 @MainActor
 public final class LiveTelemetry: ObservableObject {
     @Published public var isConnected: Bool = false
     @Published public var connectedSpec: TabletSpec = .intuosProSmall
+    @Published public var transport: ConnectionTransport = .usb
+    @Published public var batteryPercent: Int? = nil
+    @Published public var isCharging: Bool = false
     @Published public var accessibilityGranted: Bool = false
 
     // Pen state

@@ -15,6 +15,7 @@ public struct TabletSpec: Sendable, Equatable {
     public let hasTouch: Bool
 
     public static let wacomVendorID: Int = 0x056a
+    public static let wirelessReceiverPID: Int = 0x0084
 
     public static let supportedTablets: [Int: TabletSpec] = [
         // Wacom Intuos Pro Small (PTH-451)

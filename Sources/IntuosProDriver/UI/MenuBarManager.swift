@@ -80,6 +80,14 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         statusMenuItem.isEnabled = false
         menu.addItem(statusMenuItem)
 
+        if let pct = telemetry.batteryPercent {
+            let batKey = telemetry.isCharging ? "overview.battery.charging" : "overview.battery.value"
+            let batText = "\(l10n.t("overview.battery")): \(l10n.t(batKey, ["percent": "\(pct)"]))"
+            let batItem = NSMenuItem(title: batText, action: nil, keyEquivalent: "")
+            batItem.isEnabled = false
+            menu.addItem(batItem)
+        }
+
         let profileText = l10n.t("menu.profile", ["profile": profile.displayName(l10n: l10n)])
         let profileMenuItem = NSMenuItem(title: profileText, action: nil, keyEquivalent: "")
         profileMenuItem.isEnabled = false

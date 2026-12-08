@@ -163,6 +163,14 @@ public struct ControlCenterView: View {
                 VStack(spacing: 8) {
                     infoRow(l10n.t("overview.model"), telemetry.connectedSpec.modelName)
                     infoRow(l10n.t("overview.status"), telemetry.isConnected ? l10n.t("overview.connected") : l10n.t("overview.disconnected"))
+                    if telemetry.isConnected {
+                        let connKey = telemetry.transport == .wireless ? "overview.connection.wireless" : "overview.connection.usb"
+                        infoRow(l10n.t("overview.connection"), l10n.t(connKey))
+                    }
+                    if let pct = telemetry.batteryPercent {
+                        let batKey = telemetry.isCharging ? "overview.battery.charging" : "overview.battery.value"
+                        infoRow(l10n.t("overview.battery"), l10n.t(batKey, ["percent": "\(pct)"]))
+                    }
                     infoRow(l10n.t("overview.resolution"), "\(l10n.formatInteger(telemetry.connectedSpec.xMax)) x \(l10n.formatInteger(telemetry.connectedSpec.yMax))")
                     infoRow(l10n.t("overview.pressure_levels"), l10n.formatInteger(telemetry.connectedSpec.pressureMax + 1))
                     HStack {

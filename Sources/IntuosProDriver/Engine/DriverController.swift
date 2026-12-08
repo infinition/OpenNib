@@ -37,16 +37,18 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
     private var lastScreenPoint: CGPoint = .zero
     private var lastNormalizedPoint: CGPoint = CGPoint(x: 0.5, y: 0.5)
 
-    // Telemetry throttling (~60Hz to UI while keeping HID processing at full 200Hz)
+    // Telemetry throttling (~30Hz to UI while keeping HID processing at full 200Hz)
     private var packetCounter: Int = 0
     private var lastRateSampleTime: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var lastUITelemetryPush: TimeInterval = 0
     private var currentPacketRateHz: Int = 0
+    private var lastPadState: PadState?
 
     // Held ExpressKey action map (to cleanly release modifiers/keys on release or profile switch)
     private var activeExpressActions: [Int: DriverAction] = [:]
 
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var permissionPollTask: Task<Void, Never>?
 
     @MainActor
     public init() {
@@ -71,10 +73,13 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         hidManager.start()
         syncLEDs()
         refreshPermissions(prompt: false)
+        startPermissionPollIfNeeded()
     }
 
     @MainActor
     public func stop() {
+        permissionPollTask?.cancel()
+        permissionPollTask = nil
         for obs in workspaceObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
         }
@@ -82,6 +87,26 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         injector.releaseAllSyntheticModifiers()
         gestureEngine.cancelActiveGesture()
         hidManager.stop()
+    }
+
+    @MainActor
+    private func startPermissionPollIfNeeded() {
+        permissionPollTask?.cancel()
+        guard !telemetry.accessibilityGranted else { return }
+        permissionPollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard let self else { break }
+                let granted = EventInjector.isAccessibilityTrusted(prompt: false)
+                if granted != self.telemetry.accessibilityGranted {
+                    self.telemetry.accessibilityGranted = granted
+                }
+                if granted {
+                    self.permissionPollTask = nil
+                    break
+                }
+            }
+        }
     }
 
     // MARK: - Config Management
@@ -294,7 +319,7 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
 
     // MARK: - WacomHIDDelegate (Called on Real-Time HID Thread)
 
-    public func hidDidConnect(spec: TabletSpec) {
+    public func hidDidConnect(spec: TabletSpec, transport: ConnectionTransport) {
         stateLock.lock()
         activeSpec = spec
         stateLock.unlock()
@@ -303,6 +328,21 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         Task { @MainActor [weak self] in
             self?.telemetry.isConnected = true
             self?.telemetry.connectedSpec = spec
+            self?.telemetry.transport = transport
+            if transport == .usb {
+                self?.telemetry.batteryPercent = nil
+                self?.telemetry.isCharging = false
+            }
+        }
+    }
+
+    public func hidDidUpdateWirelessBattery(percent: Int, charging: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.telemetry.batteryPercent != percent || self.telemetry.isCharging != charging {
+                self.telemetry.batteryPercent = percent
+                self.telemetry.isCharging = charging
+            }
         }
     }
 
@@ -315,12 +355,15 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         tipDown = false
         lowerBtnDown = false
         upperBtnDown = false
+        lastPadState = nil
 
         Task { @MainActor [weak self] in
             self?.telemetry.isConnected = false
             self?.telemetry.penInProximity = false
             self?.telemetry.activeTouchPoints = []
             self?.telemetry.packetRateHz = 0
+            self?.telemetry.batteryPercent = nil
+            self?.telemetry.isCharging = false
         }
     }
 
@@ -596,8 +639,8 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
                 }
             }
 
-            // Throttle UI telemetry updates to ~60Hz
-            if now - lastUITelemetryPush >= 0.016 {
+            // Throttle UI telemetry updates to ~30Hz
+            if now - lastUITelemetryPush >= 0.033 {
                 lastUITelemetryPush = now
                 let hz = currentPacketRateHz
                 Task { @MainActor [weak self] in
@@ -734,13 +777,16 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
                 }
 
             case .stateUpdated(let state):
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.telemetry.expressKeysPressedMask = state.expressKeysPressedMask
-                    self.telemetry.expressKeysTouchedMask = state.expressKeysTouchedMask
-                    self.telemetry.ringButtonPressed = state.ringButtonPressed
-                    self.telemetry.ringTouching = state.ringTouching
-                    self.telemetry.ringPosition = state.ringPosition
+                if state != lastPadState {
+                    lastPadState = state
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.telemetry.expressKeysPressedMask = state.expressKeysPressedMask
+                        self.telemetry.expressKeysTouchedMask = state.expressKeysTouchedMask
+                        self.telemetry.ringButtonPressed = state.ringButtonPressed
+                        self.telemetry.ringTouching = state.ringTouching
+                        self.telemetry.ringPosition = state.ringPosition
+                    }
                 }
             }
         }

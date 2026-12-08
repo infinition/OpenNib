@@ -316,4 +316,26 @@ final class ProtocolParserTests: XCTestCase {
             }
         }
     }
+
+    func testWirelessStatusPacketParsing() {
+        // Real captured 32-byte Report ID 0x80 packet from Wacom Wireless Receiver (056a:0084) paired with PTH-451 (0x0314)
+        let raw: [UInt8] = [
+            0x80, 0x01, 0x34, 0x98, 0xEA, 0x0E, 0x03, 0x14,
+            0x01, 0x00, 0xD1, 0x00, 0x01, 0x10, 0xCF, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x64
+        ]
+        let status = raw.withUnsafeBufferPointer { WirelessStatus.parse($0) }
+        XCTAssertNotNil(status)
+        XCTAssertEqual(status?.isConnected, true)
+        XCTAssertEqual(status?.pairedPID, 0x0314)
+        XCTAssertEqual(status?.batteryPercent, 45)
+        XCTAssertEqual(status?.isCharging, false)
+
+        // Disconnected packet
+        var offline = raw
+        offline[1] = 0x00
+        let offStatus = offline.withUnsafeBufferPointer { WirelessStatus.parse($0) }
+        XCTAssertEqual(offStatus?.isConnected, false)
+    }
 }
