@@ -338,4 +338,81 @@ final class ProtocolParserTests: XCTestCase {
         let offStatus = offline.withUnsafeBufferPointer { WirelessStatus.parse($0) }
         XCTAssertEqual(offStatus?.isConnected, false)
     }
+
+    func testLEDBitEncodingAndLowBatteryHysteresis() {
+        // crop = medium (1 << 4 = 0x10), ring = high (2 << 2 = 0x08), mode = 3 -> 0x1B
+        let byte = WacomHIDManager.encodeLEDByte(modeIndex: 3, ringBrightness: .high, cropBrightness: .medium)
+        XCTAssertEqual(byte, 0x1B)
+
+        // crop = off (3 << 4 = 0x30), ring = off (3 << 2 = 0x0C), mode = 0 -> 0x3C
+        let offByte = WacomHIDManager.encodeLEDByte(modeIndex: 0, ringBrightness: .off, cropBrightness: .off)
+        XCTAssertEqual(offByte, 0x3C)
+
+        // Low battery hysteresis: alerts once at <= 15%, stays quiet at 14%, resets once > 20% or charging
+        var alerted = false
+        XCTAssertFalse(DriverController.shouldTriggerLowBatteryAlert(percent: 45, charging: false, enabled: true, threshold: 15, alreadyAlerted: &alerted))
+        XCTAssertTrue(DriverController.shouldTriggerLowBatteryAlert(percent: 15, charging: false, enabled: true, threshold: 15, alreadyAlerted: &alerted))
+        XCTAssertFalse(DriverController.shouldTriggerLowBatteryAlert(percent: 14, charging: false, enabled: true, threshold: 15, alreadyAlerted: &alerted))
+        XCTAssertFalse(DriverController.shouldTriggerLowBatteryAlert(percent: 18, charging: false, enabled: true, threshold: 15, alreadyAlerted: &alerted))
+        XCTAssertFalse(DriverController.shouldTriggerLowBatteryAlert(percent: 22, charging: false, enabled: true, threshold: 15, alreadyAlerted: &alerted))
+        XCTAssertFalse(alerted)
+        XCTAssertTrue(DriverController.shouldTriggerLowBatteryAlert(percent: 12, charging: false, enabled: true, threshold: 15, alreadyAlerted: &alerted))
+        XCTAssertFalse(DriverController.shouldTriggerLowBatteryAlert(percent: 12, charging: true, enabled: true, threshold: 15, alreadyAlerted: &alerted))
+        XCTAssertFalse(alerted)
+    }
+
+    func testEightExpressKeysMediumLargeAndConfigBackwardCompatibility() throws {
+        let parser = PadParser()
+        // 8th ExpressKey (bit 7 = 0x80) on Intuos Pro M / L
+        let p: [UInt8] = [0x03, 0x00, 0x00, 0x00, 0x81, 0x00, 0, 0, 0, 0]
+        let evs = p.withUnsafeBufferPointer { parser.parse($0, expressKeyCount: 8, stepTicks: 3) }
+        XCTAssertTrue(evs.contains(.expressKeyChanged(index: 0, pressed: true)))
+        XCTAssertTrue(evs.contains(.expressKeyChanged(index: 7, pressed: true)))
+
+        // Decode minimal legacy JSON without newer fields (trackingMode, cropLedBrightness, radialMenu, lowBatteryAlertEnabled)
+        let legacyJSON = """
+        {
+          "language": "fr",
+          "autoSwitchProfiles": true,
+          "launchAtLogin": false,
+          "profiles": [{
+            "id": "9587E82A-30F9-47B7-98EC-0D7480CBA821",
+            "bundleIdentifiers": [],
+            "isDefault": true,
+            "pen": {},
+            "pad": {
+              "expressKeys": [{"none": {}}]
+            },
+            "touch": {
+              "enabled": true,
+              "palmRejectionCooldownMs": 300,
+              "pointerSpeed": 1.15,
+              "naturalScrolling": true,
+              "scrollSpeed": 1.0,
+              "scrollMomentum": true,
+              "tapToClick": true,
+              "doubleTapDrag": true,
+              "twoFingerTapRightClick": true,
+              "pinchZoomMode": "nativeMagnify",
+              "pinchSensitivity": 1.0,
+              "rotateEnabled": true,
+              "rotateSensitivity": 1.0,
+              "threeFingerDrag": false,
+              "threeFingerTap": {"none": {}},
+              "threeFingerSwipeUp": {"none": {}},
+              "threeFingerSwipeDown": {"none": {}},
+              "threeFingerSwipeLeft": {"none": {}},
+              "threeFingerSwipeRight": {"none": {}},
+              "fourFingerTap": {"none": {}}
+            }
+          }]
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(DriverConfig.self, from: legacyJSON)
+        XCTAssertEqual(decoded.lowBatteryAlertEnabled, true)
+        XCTAssertEqual(decoded.lowBatteryThresholdPercent, 15)
+        XCTAssertEqual(decoded.profiles[0].pen.trackingMode, .absolute)
+        XCTAssertEqual(decoded.profiles[0].pad.cropLedBrightness, .low)
+        XCTAssertEqual(decoded.profiles[0].pad.radialMenu.count, 8)
+    }
 }

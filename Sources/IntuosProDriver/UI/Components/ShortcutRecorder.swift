@@ -126,6 +126,7 @@ public struct ActionPickerPopover: View {
                     Text(l10n.t("action.precision_mode")).tag(DriverSpecialAction.precisionMode)
                     Text(l10n.t("action.display_toggle")).tag(DriverSpecialAction.displayToggle)
                     Text(l10n.t("action.show_hud")).tag(DriverSpecialAction.showHUD)
+                    Text(l10n.t("action.radial_menu")).tag(DriverSpecialAction.radialMenu)
                     Text(l10n.t("action.mission_control")).tag(DriverSpecialAction.missionControl)
                     Text(l10n.t("action.app_expose")).tag(DriverSpecialAction.appExpose)
                     Text(l10n.t("action.space_left")).tag(DriverSpecialAction.spaceLeft)

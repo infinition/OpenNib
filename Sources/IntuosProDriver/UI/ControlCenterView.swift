@@ -173,6 +173,25 @@ public struct ControlCenterView: View {
                     }
                     infoRow(l10n.t("overview.resolution"), "\(l10n.formatInteger(telemetry.connectedSpec.xMax)) x \(l10n.formatInteger(telemetry.connectedSpec.yMax))")
                     infoRow(l10n.t("overview.pressure_levels"), l10n.formatInteger(telemetry.connectedSpec.pressureMax + 1))
+
+                    Divider()
+
+                    Toggle(l10n.t("overview.battery_alert_enabled"), isOn: Binding(
+                        get: { config.lowBatteryAlertEnabled },
+                        set: { v in mutateConfig { $0.lowBatteryAlertEnabled = v } }
+                    ))
+                    if config.lowBatteryAlertEnabled {
+                        sliderRow(
+                            title: l10n.t("overview.battery_alert_threshold", ["percent": "\(config.lowBatteryThresholdPercent)"]),
+                            value: Binding(
+                                get: { Double(config.lowBatteryThresholdPercent) },
+                                set: { v in mutateConfig { $0.lowBatteryThresholdPercent = Int(v) } }
+                            ),
+                            range: 5...40,
+                            valueText: "\(config.lowBatteryThresholdPercent)%"
+                        )
+                    }
+
                     HStack {
                         Text(l10n.t("overview.language"))
                             .foregroundStyle(.secondary)
@@ -258,6 +277,21 @@ public struct ControlCenterView: View {
         VStack(alignment: .leading, spacing: 16) {
             GroupBox(l10n.t("pen.mapping_section")) {
                 VStack(alignment: .leading, spacing: 10) {
+                    Picker(l10n.t("pen.tracking_mode"), selection: profileBinding(\.pen.trackingMode)) {
+                        Text(l10n.t("pen.tracking.absolute")).tag(PenTrackingMode.absolute)
+                        Text(l10n.t("pen.tracking.relative")).tag(PenTrackingMode.relative)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if editingProfile.pen.trackingMode == .relative {
+                        sliderRow(
+                            title: l10n.t("pen.relative_speed"),
+                            value: profileBinding(\.pen.relativeSpeed),
+                            range: 0.4...3.0,
+                            valueText: l10n.formatDecimal(editingProfile.pen.relativeSpeed, decimals: 2)
+                        )
+                    }
+
                     let displays = CoordinateMapper.connectedDisplays()
                     Picker(l10n.t("pen.display"), selection: profileBinding(\.pen.displayTarget)) {
                         Text(l10n.t("pen.display.main")).tag(DisplayTarget.main)
@@ -291,26 +325,42 @@ public struct ControlCenterView: View {
                         valueText: "\(Int(editingProfile.pen.precisionScale * 100))%"
                     )
 
-                    Divider()
+                    if editingProfile.pen.trackingMode == .absolute {
+                        Divider()
 
-                    HStack {
-                        sliderRow(
-                            title: l10n.t("pen.area_w"),
-                            value: profileBinding(\.pen.activeArea.width),
-                            range: 0.2...1.0,
-                            valueText: "\(Int(editingProfile.pen.activeArea.width * 100))%"
-                        )
-                        Button(l10n.t("pen.reset_area")) {
-                            mutateEditingProfile { $0.pen.activeArea = .full }
+                        Text(l10n.t("pen.area_editor_hint"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        let targetRect = CoordinateMapper.targetBounds(for: editingProfile.pen.displayTarget)
+                        let sAspect = targetRect.height > 0 ? Double(targetRect.width / targetRect.height) : 1.6
+                        let tAspect = Double(telemetry.connectedSpec.xMax) / Double(max(1, telemetry.connectedSpec.yMax))
+
+                        HStack(alignment: .center, spacing: 14) {
+                            ActiveAreaEditorView(
+                                area: profileBinding(\.pen.activeArea),
+                                tabletAspect: tAspect,
+                                screenAspect: sAspect,
+                                forceProportions: editingProfile.pen.forceProportions
+                            )
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("\(l10n.t("pen.area_x")): \(Int(editingProfile.pen.activeArea.x * 100))%")
+                                    .font(.caption.monospacedDigit())
+                                Text("\(l10n.t("pen.area_y")): \(Int(editingProfile.pen.activeArea.y * 100))%")
+                                    .font(.caption.monospacedDigit())
+                                Text("\(l10n.t("pen.area_w")): \(Int(editingProfile.pen.activeArea.width * 100))%")
+                                    .font(.caption.monospacedDigit())
+                                Text("\(l10n.t("pen.area_h")): \(Int(editingProfile.pen.activeArea.height * 100))%")
+                                    .font(.caption.monospacedDigit())
+                                Button(l10n.t("pen.reset_area")) {
+                                    mutateEditingProfile { $0.pen.activeArea = .full }
+                                }
+                                .controlSize(.small)
+                                .padding(.top, 4)
+                            }
+                            Spacer()
                         }
-                        .controlSize(.small)
                     }
-                    sliderRow(
-                        title: l10n.t("pen.area_h"),
-                        value: profileBinding(\.pen.activeArea.height),
-                        range: 0.2...1.0,
-                        valueText: "\(Int(editingProfile.pen.activeArea.height * 100))%"
-                    )
                 }
                 .padding(8)
             }
@@ -403,22 +453,27 @@ public struct ControlCenterView: View {
     // MARK: - Tab 3: ExpressKeys & Touch Ring
 
     private var padTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            GroupBox(l10n.t("pad.express_keys")) {
+        let keyCount = telemetry.connectedSpec.expressKeyCount
+        let half = keyCount / 2
+        return VStack(alignment: .leading, spacing: 16) {
+            GroupBox(l10n.t("pad.express_keys", ["count": "\(keyCount)"])) {
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle(l10n.t("pad.capacitive_hud"), isOn: profileBinding(\.pad.capacitiveHUDEnabled))
                     Divider()
-                    ForEach(0..<editingProfile.pad.expressKeys.count, id: \.self) { idx in
-                        let posLabel = idx < 3
+                    ForEach(0..<keyCount, id: \.self) { idx in
+                        let posLabel = idx < half
                             ? l10n.t("pad.key_position_top", ["index": "\(idx + 1)"])
-                            : l10n.t("pad.key_position_bottom", ["index": "\(idx - 2)"])
+                            : l10n.t("pad.key_position_bottom", ["index": "\(idx - half + 1)"])
                         let title = "\(l10n.t("pad.key_label", ["index": "\(idx + 1)"])) (\(posLabel))"
                         ActionEditorRow(
                             title: title,
                             action: Binding(
-                                get: { editingProfile.pad.expressKeys[idx] },
+                                get: { idx < editingProfile.pad.expressKeys.count ? editingProfile.pad.expressKeys[idx] : .none },
                                 set: { newAct in
-                                    mutateEditingProfile { $0.pad.expressKeys[idx] = newAct }
+                                    mutateEditingProfile { prof in
+                                        prof.pad.ensureExpressKeyCount(keyCount)
+                                        prof.pad.expressKeys[idx] = newAct
+                                    }
                                 }
                             )
                         )
@@ -429,26 +484,31 @@ public struct ControlCenterView: View {
 
             GroupBox(l10n.t("pad.ring_section")) {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Picker(l10n.t("pad.active_ring_mode"), selection: Binding(
-                            get: { editingProfile.pad.activeRingModeIndex },
-                            set: { idx in
-                                controller.setRingMode(idx)
-                                config = controller.currentConfig()
-                            }
-                        )) {
-                            ForEach(0..<editingProfile.pad.ringModes.count, id: \.self) { idx in
-                                Text("\(idx + 1): \(editingProfile.pad.ringModes[idx].displayName(l10n: l10n))").tag(idx)
-                            }
+                    Picker(l10n.t("pad.active_ring_mode"), selection: Binding(
+                        get: { editingProfile.pad.activeRingModeIndex },
+                        set: { idx in
+                            controller.setRingMode(idx)
+                            config = controller.currentConfig()
                         }
-                        Spacer()
+                    )) {
+                        ForEach(0..<editingProfile.pad.ringModes.count, id: \.self) { idx in
+                            Text("\(idx + 1): \(editingProfile.pad.ringModes[idx].displayName(l10n: l10n))").tag(idx)
+                        }
+                    }
+
+                    HStack(spacing: 16) {
                         Picker(l10n.t("pad.led_brightness"), selection: profileBinding(\.pad.ledBrightness)) {
                             Text(l10n.t("pad.led.off")).tag(LEDBrightness.off)
                             Text(l10n.t("pad.led.low")).tag(LEDBrightness.low)
                             Text(l10n.t("pad.led.medium")).tag(LEDBrightness.medium)
                             Text(l10n.t("pad.led.high")).tag(LEDBrightness.high)
                         }
-                        .frame(maxWidth: 210)
+                        Picker(l10n.t("pad.crop_led_brightness"), selection: profileBinding(\.pad.cropLedBrightness)) {
+                            Text(l10n.t("pad.led.off")).tag(LEDBrightness.off)
+                            Text(l10n.t("pad.led.low")).tag(LEDBrightness.low)
+                            Text(l10n.t("pad.led.medium")).tag(LEDBrightness.medium)
+                            Text(l10n.t("pad.led.high")).tag(LEDBrightness.high)
+                        }
                     }
 
                     Divider()
@@ -486,6 +546,25 @@ public struct ControlCenterView: View {
                         }
                         .padding(8)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.03)))
+                    }
+                }
+                .padding(8)
+            }
+
+            GroupBox(l10n.t("pad.radial_section")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(l10n.t("pad.radial_hint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Divider()
+                    ForEach(0..<editingProfile.pad.radialMenu.count, id: \.self) { idx in
+                        ActionEditorRow(
+                            title: l10n.t("pad.radial_slice", ["index": "\(idx + 1)"]),
+                            action: Binding(
+                                get: { editingProfile.pad.radialMenu[idx].action },
+                                set: { act in mutateEditingProfile { $0.pad.radialMenu[idx].action = act } }
+                            )
+                        )
                     }
                 }
                 .padding(8)
@@ -629,6 +708,12 @@ public struct ControlCenterView: View {
                         Button(l10n.t("profiles.select_app")) {
                             addAppProfileFromPanel()
                         }
+                        Button(l10n.t("profiles.export")) {
+                            exportConfigFromPanel()
+                        }
+                        Button(l10n.t("profiles.import")) {
+                            importConfigFromPanel()
+                        }
                         Spacer()
                         Button(l10n.t("profiles.reset_defaults"), role: .destructive) {
                             mutateConfig { $0.profiles = DriverConfig.builtInProfiles() }
@@ -721,5 +806,33 @@ public struct ControlCenterView: View {
         mutateConfig { $0.profiles.append(newProfile) }
         editingProfileID = newProfile.id
         controller.selectProfile(id: newProfile.id)
+    }
+
+    private func exportConfigFromPanel() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "IntuosProDriver-config.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try controller.exportConfiguration(to: url)
+            controller.hudDelegate?.showToast(title: l10n.t("profiles.export_success"))
+        } catch {
+            controller.hudDelegate?.showToast(title: error.localizedDescription)
+        }
+    }
+
+    private func importConfigFromPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try controller.importConfiguration(from: url)
+            config = controller.currentConfig()
+            editingProfileID = controller.currentProfile().id
+            controller.hudDelegate?.showToast(title: l10n.t("profiles.import_success"))
+        } catch {
+            controller.hudDelegate?.showToast(title: l10n.t("profiles.import_error"))
+        }
     }
 }

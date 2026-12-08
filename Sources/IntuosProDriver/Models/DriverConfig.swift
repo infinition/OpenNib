@@ -97,7 +97,14 @@ public struct PressureSettings: Codable, Sendable, Equatable {
     }
 }
 
+public enum PenTrackingMode: String, Codable, CaseIterable, Sendable {
+    case absolute
+    case relative
+}
+
 public struct PenSettings: Codable, Sendable, Equatable {
+    public var trackingMode: PenTrackingMode = .absolute
+    public var relativeSpeed: Double = 1.25
     public var displayTarget: DisplayTarget = .main
     public var forceProportions: Bool = true
     public var leftHanded: Bool = false
@@ -112,6 +119,57 @@ public struct PenSettings: Codable, Sendable, Equatable {
     public var emitTabletPointerEvents: Bool = true
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        trackingMode = try c.decodeIfPresent(PenTrackingMode.self, forKey: .trackingMode) ?? .absolute
+        relativeSpeed = try c.decodeIfPresent(Double.self, forKey: .relativeSpeed) ?? 1.25
+        displayTarget = try c.decodeIfPresent(DisplayTarget.self, forKey: .displayTarget) ?? .main
+        forceProportions = try c.decodeIfPresent(Bool.self, forKey: .forceProportions) ?? true
+        leftHanded = try c.decodeIfPresent(Bool.self, forKey: .leftHanded) ?? false
+        activeArea = try c.decodeIfPresent(ActiveAreaRect.self, forKey: .activeArea) ?? .full
+        smoothing = try c.decodeIfPresent(Double.self, forKey: .smoothing) ?? 0.15
+        precisionScale = try c.decodeIfPresent(Double.self, forKey: .precisionScale) ?? 0.35
+        pressure = try c.decodeIfPresent(PressureSettings.self, forKey: .pressure) ?? PressureSettings()
+        lowerButton = try c.decodeIfPresent(DriverAction.self, forKey: .lowerButton) ?? .mouse(.middle)
+        upperButton = try c.decodeIfPresent(DriverAction.self, forKey: .upperButton) ?? .mouse(.right)
+        hoverClick = try c.decodeIfPresent(Bool.self, forKey: .hoverClick) ?? true
+        eraserBehavior = try c.decodeIfPresent(EraserBehavior.self, forKey: .eraserBehavior) ?? .nativeEraser
+        emitTabletPointerEvents = try c.decodeIfPresent(Bool.self, forKey: .emitTabletPointerEvents) ?? true
+    }
+}
+
+public struct RadialSliceConfig: Codable, Sendable, Equatable, Identifiable {
+    public var id: Int
+    public var customLabel: String?
+    public var action: DriverAction
+
+    public init(id: Int, customLabel: String? = nil, action: DriverAction) {
+        self.id = id
+        self.customLabel = customLabel
+        self.action = action
+    }
+
+    @MainActor
+    public func displayLabel(l10n: L10n = .shared) -> String {
+        if let customLabel, !customLabel.isEmpty {
+            return customLabel
+        }
+        return action.shortHUDLabel(l10n: l10n)
+    }
+
+    public static func defaultSlices() -> [RadialSliceConfig] {
+        [
+            RadialSliceConfig(id: 0, action: .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])),
+            RadialSliceConfig(id: 1, action: .keyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command, .shift])),
+            RadialSliceConfig(id: 2, action: .keyCombo(keyCode: UInt16(kVK_ANSI_S), modifiers: [.command])),
+            RadialSliceConfig(id: 3, action: .special(.toggleTouch)),
+            RadialSliceConfig(id: 4, action: .special(.displayToggle)),
+            RadialSliceConfig(id: 5, action: .keyCombo(keyCode: UInt16(kVK_Space), modifiers: [])),
+            RadialSliceConfig(id: 6, action: .keyCombo(keyCode: UInt16(kVK_ANSI_C), modifiers: [.command])),
+            RadialSliceConfig(id: 7, action: .keyCombo(keyCode: UInt16(kVK_ANSI_V), modifiers: [.command]))
+        ]
+    }
 }
 
 public struct RingModeConfig: Codable, Sendable, Equatable, Identifiable {
@@ -142,25 +200,48 @@ public struct RingModeConfig: Codable, Sendable, Equatable, Identifiable {
 }
 
 public struct PadSettings: Codable, Sendable, Equatable {
-    /// 6 ExpressKeys for PTH-451 (index 0..5, top to bottom)
+    /// ExpressKeys (6 on PTH-451/450 S, up to 8 on PTH-651/851 M/L)
     public var expressKeys: [DriverAction]
     public var capacitiveHUDEnabled: Bool = true
     public var ledBrightness: LEDBrightness = .medium
+    public var cropLedBrightness: LEDBrightness = .low
     public var activeRingModeIndex: Int = 0
     public var ringModes: [RingModeConfig]
+    public var radialMenu: [RadialSliceConfig]
 
     public init(
         expressKeys: [DriverAction],
         capacitiveHUDEnabled: Bool = true,
         ledBrightness: LEDBrightness = .medium,
+        cropLedBrightness: LEDBrightness = .low,
         activeRingModeIndex: Int = 0,
-        ringModes: [RingModeConfig]
+        ringModes: [RingModeConfig],
+        radialMenu: [RadialSliceConfig] = RadialSliceConfig.defaultSlices()
     ) {
         self.expressKeys = expressKeys
         self.capacitiveHUDEnabled = capacitiveHUDEnabled
         self.ledBrightness = ledBrightness
+        self.cropLedBrightness = cropLedBrightness
         self.activeRingModeIndex = activeRingModeIndex
         self.ringModes = ringModes
+        self.radialMenu = radialMenu
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        expressKeys = try c.decodeIfPresent([DriverAction].self, forKey: .expressKeys) ?? Array(repeating: .none, count: 8)
+        capacitiveHUDEnabled = try c.decodeIfPresent(Bool.self, forKey: .capacitiveHUDEnabled) ?? true
+        ledBrightness = try c.decodeIfPresent(LEDBrightness.self, forKey: .ledBrightness) ?? .medium
+        cropLedBrightness = try c.decodeIfPresent(LEDBrightness.self, forKey: .cropLedBrightness) ?? .low
+        activeRingModeIndex = try c.decodeIfPresent(Int.self, forKey: .activeRingModeIndex) ?? 0
+        ringModes = try c.decodeIfPresent([RingModeConfig].self, forKey: .ringModes) ?? DriverConfig.defaultRingModes()
+        radialMenu = try c.decodeIfPresent([RadialSliceConfig].self, forKey: .radialMenu) ?? RadialSliceConfig.defaultSlices()
+    }
+
+    public mutating func ensureExpressKeyCount(_ count: Int) {
+        while expressKeys.count < count {
+            expressKeys.append(.none)
+        }
     }
 }
 
@@ -235,18 +316,34 @@ public struct DriverConfig: Codable, Sendable, Equatable {
     public var language: AppLanguage = .system
     public var autoSwitchProfiles: Bool = true
     public var launchAtLogin: Bool = false
+    public var lowBatteryAlertEnabled: Bool = true
+    public var lowBatteryThresholdPercent: Int = 15
     public var profiles: [AppProfile]
 
     public init(
         language: AppLanguage = .system,
         autoSwitchProfiles: Bool = true,
         launchAtLogin: Bool = false,
+        lowBatteryAlertEnabled: Bool = true,
+        lowBatteryThresholdPercent: Int = 15,
         profiles: [AppProfile] = DriverConfig.builtInProfiles()
     ) {
         self.language = language
         self.autoSwitchProfiles = autoSwitchProfiles
         self.launchAtLogin = launchAtLogin
+        self.lowBatteryAlertEnabled = lowBatteryAlertEnabled
+        self.lowBatteryThresholdPercent = lowBatteryThresholdPercent
         self.profiles = profiles
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        autoSwitchProfiles = try c.decodeIfPresent(Bool.self, forKey: .autoSwitchProfiles) ?? true
+        launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        lowBatteryAlertEnabled = try c.decodeIfPresent(Bool.self, forKey: .lowBatteryAlertEnabled) ?? true
+        lowBatteryThresholdPercent = try c.decodeIfPresent(Int.self, forKey: .lowBatteryThresholdPercent) ?? 15
+        profiles = try c.decodeIfPresent([AppProfile].self, forKey: .profiles) ?? DriverConfig.builtInProfiles()
     }
 
     public static func defaultRingModes() -> [RingModeConfig] {
@@ -451,5 +548,21 @@ public enum ConfigStore {
         if let data = try? encoder.encode(config) {
             try? data.write(to: configURL, options: .atomic)
         }
+    }
+
+    public static func exportConfig(_ config: DriverConfig, to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(config)
+        try data.write(to: url, options: .atomic)
+    }
+
+    public static func importConfig(from url: URL) throws -> DriverConfig {
+        let data = try Data(contentsOf: url)
+        let decoded = try JSONDecoder().decode(DriverConfig.self, from: data)
+        guard !decoded.profiles.isEmpty else {
+            throw NSError(domain: "IntuosProDriver", code: 1)
+        }
+        return decoded
     }
 }

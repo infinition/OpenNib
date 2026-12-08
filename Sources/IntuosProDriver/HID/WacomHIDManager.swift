@@ -70,6 +70,14 @@ public final class WacomHIDManager: @unchecked Sendable {
 
     private var desiredLEDMode: Int = 0
     private var desiredLEDBrightness: LEDBrightness = .medium
+    private var desiredCropLEDBrightness: LEDBrightness = .low
+
+    public static func encodeLEDByte(modeIndex: Int, ringBrightness: LEDBrightness, cropBrightness: LEDBrightness) -> UInt8 {
+        let mode = UInt8(modeIndex & 0x03)
+        let ringLum = ringBrightness.hardwareValue & 0x03
+        let cropLum = cropBrightness.hardwareValue & 0x03
+        return (cropLum << 4) | (ringLum << 2) | mode
+    }
 
     private let lock = NSLock()
     private var isRunning = false
@@ -121,10 +129,11 @@ public final class WacomHIDManager: @unchecked Sendable {
         CFRunLoopWakeUp(rl)
     }
 
-    public func setTouchRingLED(modeIndex: Int, brightness: LEDBrightness) {
+    public func setTouchRingLED(modeIndex: Int, brightness: LEDBrightness, cropBrightness: LEDBrightness = .low) {
         lock.lock()
         desiredLEDMode = modeIndex & 0x03
         desiredLEDBrightness = brightness
+        desiredCropLEDBrightness = cropBrightness
         let rl = runLoop
         lock.unlock()
 
@@ -419,11 +428,12 @@ public final class WacomHIDManager: @unchecked Sendable {
 
     private func applyLEDOnHIDThread() {
         lock.lock()
-        let mode = UInt8(desiredLEDMode & 0x03)
-        let lum = desiredLEDBrightness.hardwareValue
+        let mode = desiredLEDMode
+        let lum = desiredLEDBrightness
+        let cropLum = desiredCropLEDBrightness
         lock.unlock()
 
-        let ledBits: UInt8 = (lum << 2) | mode
+        let ledBits = Self.encodeLEDByte(modeIndex: mode, ringBrightness: lum, cropBrightness: cropLum)
 
         // Wired USB Intuos5 / Intuos Pro LED control (Report ID 0x20, 9 bytes, buf[1] = ledBits)
         if let dev = wiredPenPadDevice {

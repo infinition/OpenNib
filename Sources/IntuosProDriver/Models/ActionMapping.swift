@@ -42,6 +42,7 @@ public enum DriverSpecialAction: String, Codable, CaseIterable, Sendable, Hashab
     case precisionMode
     case displayToggle
     case showHUD
+    case radialMenu
     case missionControl
     case appExpose
     case spaceLeft
@@ -94,6 +95,7 @@ public enum DriverAction: Codable, Sendable, Equatable, Hashable {
             case .precisionMode: return l10n.t("action.precision_mode")
             case .displayToggle: return l10n.t("action.display_toggle")
             case .showHUD: return l10n.t("action.show_hud")
+            case .radialMenu: return l10n.t("action.radial_menu")
             case .missionControl: return l10n.t("action.mission_control")
             case .appExpose: return l10n.t("action.app_expose")
             case .spaceLeft: return l10n.t("action.space_left")

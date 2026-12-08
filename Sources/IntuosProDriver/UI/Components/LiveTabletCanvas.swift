@@ -23,15 +23,17 @@ public struct LiveTabletCanvas: View {
                     )
 
                 HStack(spacing: max(10, w * 0.03)) {
-                    // Left control column: 3 top keys, Touch Ring, 3 bottom keys
-                    VStack(spacing: 6) {
-                        ForEach(0..<3, id: \.self) { idx in
+                    // Left control column: top ExpressKeys (3 on S, 4 on M/L), Touch Ring, bottom ExpressKeys
+                    let totalKeys = telemetry.connectedSpec.expressKeyCount
+                    let halfKeys = totalKeys / 2
+                    VStack(spacing: 5) {
+                        ForEach(0..<halfKeys, id: \.self) { idx in
                             expressKeyView(index: idx)
                         }
                         touchRingView
-                            .frame(width: min(64, h * 0.28), height: min(64, h * 0.28))
+                            .frame(width: min(60, h * 0.26), height: min(60, h * 0.26))
                             .padding(.vertical, 2)
-                        ForEach(3..<6, id: \.self) { idx in
+                        ForEach(halfKeys..<totalKeys, id: \.self) { idx in
                             expressKeyView(index: idx)
                         }
                     }

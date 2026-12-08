@@ -7,6 +7,7 @@ public protocol HUDNotificationDelegate: AnyObject {
     @MainActor func showExpressKeysHUD(labels: [String], touchedMask: UInt8, pressedMask: UInt8)
     @MainActor func hideExpressKeysHUD()
     @MainActor func showToast(title: String)
+    @MainActor func toggleRadialMenu(slices: [RadialSliceConfig], onSelect: @escaping (DriverAction) -> Void)
 }
 
 /// Central orchestrator binding WacomHIDManager -> Parsers -> Engine -> EventInjector,
@@ -36,6 +37,8 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
     private var precisionModeHeld: Bool = false
     private var lastScreenPoint: CGPoint = .zero
     private var lastNormalizedPoint: CGPoint = CGPoint(x: 0.5, y: 0.5)
+    private var lastRelativeRawPoint: (x: Int, y: Int)? = nil
+    private var lowBatteryAlertedThisCycle: Bool = false
 
     // Telemetry throttling (~30Hz to UI while keeping HID processing at full 200Hz)
     private var packetCounter: Int = 0
@@ -263,8 +266,46 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         let profile = currentProfile()
         hidManager.setTouchRingLED(
             modeIndex: profile.pad.activeRingModeIndex,
-            brightness: profile.pad.ledBrightness
+            brightness: profile.pad.ledBrightness,
+            cropBrightness: profile.pad.cropLedBrightness
         )
+    }
+
+    @MainActor
+    public func exportConfiguration(to url: URL) throws {
+        try ConfigStore.exportConfig(currentConfig(), to: url)
+    }
+
+    @MainActor
+    public func importConfiguration(from url: URL) throws {
+        let imported = try ConfigStore.importConfig(from: url)
+        updateConfig { cfg in
+            cfg = imported
+        }
+    }
+
+    @MainActor
+    public func performDiscreteActionFromUI(_ action: DriverAction) {
+        triggerDiscreteAction(action)
+    }
+
+    /// Evaluates whether a low-battery warning should fire (with 5% hysteresis so it alerts once per discharge cycle).
+    public static func shouldTriggerLowBatteryAlert(
+        percent: Int,
+        charging: Bool,
+        enabled: Bool,
+        threshold: Int,
+        alreadyAlerted: inout Bool
+    ) -> Bool {
+        if charging || percent > threshold + 5 {
+            alreadyAlerted = false
+            return false
+        }
+        guard enabled, percent <= threshold, !alreadyAlerted else {
+            return false
+        }
+        alreadyAlerted = true
+        return true
     }
 
     // MARK: - Workspace Observers (App Auto-Switch & Wake Recovery)
@@ -326,12 +367,22 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
 
         syncLEDs()
         Task { @MainActor [weak self] in
-            self?.telemetry.isConnected = true
-            self?.telemetry.connectedSpec = spec
-            self?.telemetry.transport = transport
+            guard let self else { return }
+            self.telemetry.isConnected = true
+            self.telemetry.connectedSpec = spec
+            self.telemetry.transport = transport
             if transport == .usb {
-                self?.telemetry.batteryPercent = nil
-                self?.telemetry.isCharging = false
+                self.telemetry.batteryPercent = nil
+                self.telemetry.isCharging = false
+                self.lowBatteryAlertedThisCycle = false
+            }
+            // Ensure all profiles have at least spec.expressKeyCount slots (e.g. 8 keys for M/L)
+            if self.currentProfile().pad.expressKeys.count < spec.expressKeyCount {
+                self.updateConfig { cfg in
+                    for i in 0..<cfg.profiles.count {
+                        cfg.profiles[i].pad.ensureExpressKeyCount(spec.expressKeyCount)
+                    }
+                }
             }
         }
     }
@@ -342,6 +393,18 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
             if self.telemetry.batteryPercent != percent || self.telemetry.isCharging != charging {
                 self.telemetry.batteryPercent = percent
                 self.telemetry.isCharging = charging
+            }
+            let cfg = self.currentConfig()
+            if Self.shouldTriggerLowBatteryAlert(
+                percent: percent,
+                charging: charging,
+                enabled: cfg.lowBatteryAlertEnabled,
+                threshold: cfg.lowBatteryThresholdPercent,
+                alreadyAlerted: &self.lowBatteryAlertedThisCycle
+            ) {
+                NSSound.beep()
+                let msg = L10n.shared.t("overview.battery_low_toast", ["percent": "\(percent)"])
+                self.hudDelegate?.showToast(title: msg)
             }
         }
     }
@@ -434,6 +497,7 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         switch event {
         case .proximityEnter(let toolID, let serial, let toolKind):
             mapper.resetSmoothing()
+            lastRelativeRawPoint = nil
             gestureEngine.notifyPenProximity(inProximity: true, now: now)
             let effectiveKind: StylusToolKind = (toolKind == .eraser && penCfg.eraserBehavior != .nativeEraser) ? .pen : toolKind
             injector.postTabletProximity(
@@ -451,6 +515,7 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
             }
 
         case .proximityLeave(let toolID, let serial, let toolKind):
+            lastRelativeRawPoint = nil
             // Cleanly release tip and stylus buttons on lift
             if tipDown {
                 tipDown = false
@@ -506,16 +571,54 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         case .sample(let sample):
             gestureEngine.notifyPenProximity(inProximity: true, now: now)
 
-            let mapped = mapper.mapToScreen(
-                rawX: sample.rawX,
-                rawY: sample.rawY,
-                spec: spec,
-                settings: penCfg,
-                precisionMode: precisionModeHeld
-            )
-            let screenPt = mapped.screenPoint
+            let screenPt: CGPoint
+            let normX: Double
+            let normY: Double
+
+            if penCfg.trackingMode == .relative {
+                var nx = max(0.0, min(1.0, Double(sample.rawX) / Double(max(1, spec.xMax))))
+                var ny = max(0.0, min(1.0, Double(sample.rawY) / Double(max(1, spec.yMax))))
+                if penCfg.leftHanded {
+                    nx = 1.0 - nx
+                    ny = 1.0 - ny
+                }
+                normX = nx
+                normY = ny
+
+                let cur = injector.currentCursorLocation()
+                let bounds = CoordinateMapper.targetBounds(for: penCfg.displayTarget)
+                if let prev = lastRelativeRawPoint {
+                    var dxRaw = Double(sample.rawX - prev.x) / Double(max(1, spec.xMax))
+                    var dyRaw = Double(sample.rawY - prev.y) / Double(max(1, spec.yMax))
+                    if penCfg.leftHanded {
+                        dxRaw = -dxRaw
+                        dyRaw = -dyRaw
+                    }
+                    let precMult = precisionModeHeld ? max(0.1, min(0.9, penCfg.precisionScale)) : 1.0
+                    let gainX = Double(bounds.width) * penCfg.relativeSpeed * precMult
+                    let gainY = Double(bounds.height) * penCfg.relativeSpeed * precMult
+                    let targetX = max(Double(bounds.minX), min(Double(bounds.maxX - 1), Double(cur.x) + dxRaw * gainX))
+                    let targetY = max(Double(bounds.minY), min(Double(bounds.maxY - 1), Double(cur.y) + dyRaw * gainY))
+                    screenPt = CGPoint(x: targetX, y: targetY)
+                } else {
+                    screenPt = cur
+                }
+                lastRelativeRawPoint = (sample.rawX, sample.rawY)
+            } else {
+                lastRelativeRawPoint = nil
+                let mapped = mapper.mapToScreen(
+                    rawX: sample.rawX,
+                    rawY: sample.rawY,
+                    spec: spec,
+                    settings: penCfg,
+                    precisionMode: precisionModeHeld
+                )
+                screenPt = mapped.screenPoint
+                normX = mapped.normalizedX
+                normY = mapped.normalizedY
+            }
             lastScreenPoint = screenPt
-            lastNormalizedPoint = CGPoint(x: mapped.normalizedX, y: mapped.normalizedY)
+            lastNormalizedPoint = CGPoint(x: normX, y: normY)
 
             let tiltX = penCfg.leftHanded ? -sample.tiltX : sample.tiltX
             let tiltY = penCfg.leftHanded ? -sample.tiltY : sample.tiltY
@@ -647,8 +750,8 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
                     guard let self else { return }
                     self.telemetry.penInProximity = true
                     self.telemetry.toolKind = sample.toolKind
-                    self.telemetry.penNormalizedX = mapped.normalizedX
-                    self.telemetry.penNormalizedY = mapped.normalizedY
+                    self.telemetry.penNormalizedX = normX
+                    self.telemetry.penNormalizedY = normY
                     self.telemetry.rawPressure = sample.pressure
                     self.telemetry.curvedPressure = curvedP
                     self.telemetry.tiltX = tiltX
@@ -876,14 +979,26 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if pressed {
-                    let labels = self.currentProfile().pad.expressKeys.map { $0.shortHUDLabel(l10n: L10n.shared) }
+                    let count = self.telemetry.connectedSpec.expressKeyCount
+                    let labels = self.currentProfile().pad.expressKeys.prefix(count).map { $0.shortHUDLabel(l10n: L10n.shared) }
+                    let allMask: UInt8 = count >= 8 ? 0xFF : UInt8((1 << count) - 1)
                     self.hudDelegate?.showExpressKeysHUD(
                         labels: labels,
-                        touchedMask: 0x3F,
+                        touchedMask: allMask,
                         pressedMask: self.telemetry.expressKeysPressedMask
                     )
                 } else {
                     self.hudDelegate?.hideExpressKeysHUD()
+                }
+            }
+        case .radialMenu:
+            if pressed {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let slices = self.currentProfile().pad.radialMenu
+                    self.hudDelegate?.toggleRadialMenu(slices: slices) { [weak self] chosen in
+                        self?.performDiscreteActionFromUI(chosen)
+                    }
                 }
             }
         case .missionControl, .appExpose, .spaceLeft, .spaceRight:
