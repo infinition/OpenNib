@@ -271,7 +271,7 @@ public final class GhostPenOverlayManager: @unchecked Sendable {
         let (overlayPanel, view) = ensurePanelOnMain(side: side)
 
         // Position overlay tip at the exact cursor location in Cocoa global coordinates.
-        let isLive = input.inProximity && (now - input.lastSampleUptime) < GhostPenMotion.signalTimeoutSeconds
+        let isLive = GhostPenMotion.isInputLive(input, now: now)
         let rawCocoaPoint: CGPoint
         if isLive && input.hasScreenPoint {
             let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height

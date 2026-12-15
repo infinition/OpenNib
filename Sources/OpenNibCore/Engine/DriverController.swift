@@ -259,7 +259,8 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
             hardwareSupportsTilt: true,
             hardwareSupportsHover: false,
             toolSupportsTilt: true,
-            lastSampleUptime: sample.inProximity ? now : (now - GhostPenMotion.signalTimeoutSeconds)
+            eventsOnlyOnMove: true,
+            lastSampleUptime: sample.inProximity ? now : (now - GhostPenMotion.eventDrivenHoverTimeoutSeconds)
         )
         ghostPenOverlay.updateFromHID(input: gpInput, useFixedAngle: useFixed)
 

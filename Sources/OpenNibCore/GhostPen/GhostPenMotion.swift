@@ -19,6 +19,7 @@ public struct GhostPenLiveInput: Sendable, Equatable {
     public var hardwareSupportsTilt: Bool = true
     public var hardwareSupportsHover: Bool = true
     public var toolSupportsTilt: Bool = true
+    public var eventsOnlyOnMove: Bool = false    // true for macOS Sidecar / NSEvent tablets (no 200Hz heartbeat when still)
     public var lastSampleUptime: TimeInterval = 0.0
 
     public init(
@@ -36,6 +37,7 @@ public struct GhostPenLiveInput: Sendable, Equatable {
         hardwareSupportsTilt: Bool = true,
         hardwareSupportsHover: Bool = true,
         toolSupportsTilt: Bool = true,
+        eventsOnlyOnMove: Bool = false,
         lastSampleUptime: TimeInterval = 0.0
     ) {
         self.inProximity = inProximity
@@ -52,6 +54,7 @@ public struct GhostPenLiveInput: Sendable, Equatable {
         self.hardwareSupportsTilt = hardwareSupportsTilt
         self.hardwareSupportsHover = hardwareSupportsHover
         self.toolSupportsTilt = toolSupportsTilt
+        self.eventsOnlyOnMove = eventsOnlyOnMove
         self.lastSampleUptime = lastSampleUptime
     }
 }
@@ -197,6 +200,18 @@ public struct GhostPenCapabilityTracker: Sendable, Equatable {
 /// pressure and hover-lift smoothing, dropout hold time, and smooth fade-in/out.
 public final class GhostPenMotion {
     public static let signalTimeoutSeconds: TimeInterval = 0.25
+    public static let eventDrivenHoverTimeoutSeconds: TimeInterval = 1.5
+
+    public static func isInputLive(_ input: GhostPenLiveInput, now: TimeInterval) -> Bool {
+        guard input.inProximity else { return false }
+        if input.eventsOnlyOnMove {
+            // macOS Sidecar / NSEvent tablets only emit events on movement or button changes.
+            // Never time out while the tip is pressed on screen; use a generous hover timeout otherwise.
+            if input.isTipDown { return true }
+            return (now - input.lastSampleUptime) < eventDrivenHoverTimeoutSeconds
+        }
+        return (now - input.lastSampleUptime) < signalTimeoutSeconds
+    }
 
     public private(set) var tiltX: Double = 0.0
     public private(set) var tiltY: Double = 0.0
@@ -260,7 +275,7 @@ public final class GhostPenMotion {
         settings: GhostPenSettings,
         now: TimeInterval
     ) -> Bool {
-        let isLive = input.inProximity && (now - input.lastSampleUptime) < Self.signalTimeoutSeconds
+        let isLive = Self.isInputLive(input, now: now)
         if isLive {
             lastActiveTime = now
         }

@@ -786,5 +786,30 @@ final class ProtocolParserTests: XCTestCase {
         XCTAssertNotEqual(KeyModifierMask.command.cgEventFlags.rawValue & 0x000008, 0)
         XCTAssertNotEqual(KeyModifierMask.option.cgEventFlags.rawValue & 0x000020, 0)
         XCTAssertNotEqual(KeyModifierMask.control.cgEventFlags.rawValue & 0x000001, 0)
+
+        // Verify event-driven (Sidecar / Apple Pencil) pen stays live while held still on screen
+        let heldStillTip = GhostPenLiveInput(
+            inProximity: true,
+            tiltXDegrees: 20,
+            tiltYDegrees: -10,
+            pressure: 0.5,
+            isTipDown: true,
+            eventsOnlyOnMove: true,
+            lastSampleUptime: 10.0
+        )
+        XCTAssertTrue(GhostPenMotion.isInputLive(heldStillTip, now: 15.0))
+
+        // While hovering still for 0.8s (within 1.5s hover timeout) it stays live; after proximity leave it hides
+        let heldStillHover = GhostPenLiveInput(
+            inProximity: true,
+            tiltXDegrees: 20,
+            tiltYDegrees: -10,
+            pressure: 0.0,
+            isTipDown: false,
+            eventsOnlyOnMove: true,
+            lastSampleUptime: 10.0
+        )
+        XCTAssertTrue(GhostPenMotion.isInputLive(heldStillHover, now: 10.8))
+        XCTAssertFalse(GhostPenMotion.isInputLive(heldStillHover, now: 12.0))
     }
 }
