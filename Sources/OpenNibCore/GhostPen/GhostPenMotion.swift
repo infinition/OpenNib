@@ -68,7 +68,7 @@ public struct GhostPenCapabilityTracker: Sendable, Equatable {
     private var lastToolID: UInt32? = nil
     private var lastDistance: Int? = nil
 
-    public static let noTiltDetectionThreshold = 50
+    public static let noTiltDetectionThreshold = 80
 
     public init() {}
 
@@ -113,6 +113,7 @@ public struct GhostPenCapabilityTracker: Sendable, Equatable {
         tiltXNormalized: Double,
         tiltYNormalized: Double,
         distance: Int,
+        isTipDown: Bool,
         toolID: UInt32,
         spec: TabletSpec
     ) {
@@ -130,7 +131,9 @@ public struct GhostPenCapabilityTracker: Sendable, Equatable {
             if abs(tiltXNormalized) >= 0.015 || abs(tiltYNormalized) >= 0.015 {
                 nonZeroTiltObserved = true
                 movingSamplesWithoutTilt = 0
-            } else if !nonZeroTiltObserved {
+            } else if !nonZeroTiltObserved && isTipDown {
+                // Only count zero-tilt moving samples while the nib is actually touching the tablet,
+                // because high hover on EMR tablets naturally attenuates tilt toward zero.
                 let moved: Bool
                 if let px = lastRawX, let py = lastRawY {
                     moved = abs(rawX - px) > 4 || abs(rawY - py) > 4
@@ -203,6 +206,9 @@ public final class GhostPenMotion {
     private var wasActive: Bool = false
     private var dTiltX: Double = 0.0
     private var dTiltY: Double = 0.0
+    private var lastReliableTiltX: Double = 0.0
+    private var lastReliableTiltY: Double = 0.0
+    private var hasReliableTilt: Bool = false
 
     public init() {}
 
@@ -217,6 +223,9 @@ public final class GhostPenMotion {
         wasActive = false
         dTiltX = 0.0
         dTiltY = 0.0
+        lastReliableTiltX = 0.0
+        lastReliableTiltY = 0.0
+        hasReliableTilt = false
     }
 
     /// Speed-adaptive One-Euro filter: suppresses integer-degree quantization jitter when moving slowly
@@ -262,10 +271,41 @@ public final class GhostPenMotion {
         if isLive {
             let rawDt = lastStepTime > 0 ? (now - lastStepTime) : (1.0 / 60.0)
             let dt = max(0.001, min(0.1, rawDt))
-            var rx = input.tiltXDegrees
-            var ry = input.tiltYDegrees
-            if settings.flipTiltX { rx = -rx }
-            if settings.flipTiltY { ry = -ry }
+            let sens = max(0.5, min(2.5, settings.tiltSensitivity))
+            let tol = max(0.0, min(1.0, settings.hoverTiltTolerance))
+            let hoverNorm = input.isTipDown ? 0.0 : max(0.0, min(1.0, input.hoverNormalized))
+
+            var rawX = input.tiltXDegrees
+            var rawY = input.tiltYDegrees
+            if settings.flipTiltX { rawX = -rawX }
+            if settings.flipTiltY { rawY = -rawY }
+
+            let rawMag = hypot(rawX, rawY)
+            // High hover on EMR tablets attenuates or drops raw tilt toward zero.
+            // Compensate signal attenuation progressively while hovering, and hold the last
+            // reliable angle if tilt drops near zero near the top of hover range.
+            let holdStartHover = max(0.20, 0.88 - tol * 0.62)
+            let rx: Double
+            let ry: Double
+            if rawMag >= 2.0 {
+                let hoverGain = 1.0 + hoverNorm * tol * 0.85
+                rx = max(-75.0, min(75.0, rawX * sens * hoverGain))
+                ry = max(-75.0, min(75.0, rawY * sens * hoverGain))
+                lastReliableTiltX = rx
+                lastReliableTiltY = ry
+                hasReliableTilt = true
+            } else if !input.isTipDown && tol > 0.01 && hoverNorm >= holdStartHover && hasReliableTilt {
+                rx = lastReliableTiltX
+                ry = lastReliableTiltY
+            } else {
+                rx = max(-75.0, min(75.0, rawX * sens))
+                ry = max(-75.0, min(75.0, rawY * sens))
+                lastReliableTiltX = rx
+                lastReliableTiltY = ry
+                if rawMag > 0.1 {
+                    hasReliableTilt = true
+                }
+            }
 
             let smooth = max(0.0, min(1.0, settings.smoothness))
             if !wasActive || smooth < 0.005 {
@@ -285,7 +325,7 @@ public final class GhostPenMotion {
             let targetPressure = input.isTipDown ? max(0.0, min(1.0, input.pressure)) : 0.0
             pressure += (targetPressure - pressure) * 0.50
 
-            let effectiveHover = (input.hardwareSupportsHover && !input.isTipDown) ? max(0.0, min(1.0, input.hoverNormalized)) : 0.0
+            let effectiveHover = (input.hardwareSupportsHover && !input.isTipDown) ? hoverNorm : 0.0
             let targetLift = effectiveHover * max(0.0, min(40.0, settings.hoverLift))
             lift += (targetLift - lift) * 0.40
         } else {
@@ -293,6 +333,9 @@ public final class GhostPenMotion {
             if pressure < 0.002 { pressure = 0.0 }
             lift += (0.0 - lift) * 0.35
             if lift < 0.05 { lift = 0.0 }
+            if alpha <= 0.0 {
+                hasReliableTilt = false
+            }
         }
 
         wasActive = isLive

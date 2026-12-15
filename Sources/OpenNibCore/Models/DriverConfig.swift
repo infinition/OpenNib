@@ -203,6 +203,8 @@ public struct PadSettings: Codable, Sendable, Equatable {
     /// ExpressKeys (6 on PTH-451/450 S, up to 8 on PTH-651/851 M/L)
     public var expressKeys: [DriverAction]
     public var capacitiveHUDEnabled: Bool = true
+    public var capacitiveTouchToPress: Bool = false
+    public var capacitiveTouchDelayMs: Int = 60
     public var ledBrightness: LEDBrightness = .medium
     public var cropLedBrightness: LEDBrightness = .low
     public var activeRingModeIndex: Int = 0
@@ -212,6 +214,8 @@ public struct PadSettings: Codable, Sendable, Equatable {
     public init(
         expressKeys: [DriverAction],
         capacitiveHUDEnabled: Bool = true,
+        capacitiveTouchToPress: Bool = false,
+        capacitiveTouchDelayMs: Int = 60,
         ledBrightness: LEDBrightness = .medium,
         cropLedBrightness: LEDBrightness = .low,
         activeRingModeIndex: Int = 0,
@@ -220,6 +224,8 @@ public struct PadSettings: Codable, Sendable, Equatable {
     ) {
         self.expressKeys = expressKeys
         self.capacitiveHUDEnabled = capacitiveHUDEnabled
+        self.capacitiveTouchToPress = capacitiveTouchToPress
+        self.capacitiveTouchDelayMs = capacitiveTouchDelayMs
         self.ledBrightness = ledBrightness
         self.cropLedBrightness = cropLedBrightness
         self.activeRingModeIndex = activeRingModeIndex
@@ -231,6 +237,8 @@ public struct PadSettings: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         expressKeys = try c.decodeIfPresent([DriverAction].self, forKey: .expressKeys) ?? Array(repeating: .none, count: 8)
         capacitiveHUDEnabled = try c.decodeIfPresent(Bool.self, forKey: .capacitiveHUDEnabled) ?? true
+        capacitiveTouchToPress = try c.decodeIfPresent(Bool.self, forKey: .capacitiveTouchToPress) ?? false
+        capacitiveTouchDelayMs = try c.decodeIfPresent(Int.self, forKey: .capacitiveTouchDelayMs) ?? 60
         ledBrightness = try c.decodeIfPresent(LEDBrightness.self, forKey: .ledBrightness) ?? .medium
         cropLedBrightness = try c.decodeIfPresent(LEDBrightness.self, forKey: .cropLedBrightness) ?? .low
         activeRingModeIndex = try c.decodeIfPresent(Int.self, forKey: .activeRingModeIndex) ?? 0
@@ -330,10 +338,12 @@ public struct GhostPenSettings: Codable, Sendable, Equatable {
     public var style: GhostPenStyle = .digital
     public var opacity: Double = 0.93
     public var scale: Double = 1.2
-    public var cameraElevation: Double = 80.0       // degrees (20...90)
-    public var smoothness: Double = 0.80            // 0...1 (One-Euro tilt smoothing)
+    public var cameraElevation: Double = 65.0       // degrees (20...90)
+    public var smoothness: Double = 0.55            // 0...1 (One-Euro tilt smoothing)
+    public var tiltSensitivity: Double = 1.25       // 0.5...2.5 tilt angle gain for clearer intermediate angles
+    public var hoverTiltTolerance: Double = 0.65    // 0...1 high-hover tilt hold and EMR distance compensation
     public var hoverLift: Double = 10.0             // points above cursor while hovering (0...40)
-    public var holdMs: Double = 60.0                // ms to hold after proximity loss (50...500)
+    public var holdMs: Double = 120.0               // ms to hold after proximity loss (50...500)
     public var predictionMs: Double = 3.0           // cursor lead time in ms (0...10)
     public var alwaysShow: Bool = false
     public var showShadow: Bool = true
@@ -356,10 +366,12 @@ public struct GhostPenSettings: Codable, Sendable, Equatable {
         style = try c.decodeIfPresent(GhostPenStyle.self, forKey: .style) ?? .digital
         opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.93
         scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? 1.2
-        cameraElevation = try c.decodeIfPresent(Double.self, forKey: .cameraElevation) ?? 80.0
-        smoothness = try c.decodeIfPresent(Double.self, forKey: .smoothness) ?? 0.80
+        cameraElevation = try c.decodeIfPresent(Double.self, forKey: .cameraElevation) ?? 65.0
+        smoothness = try c.decodeIfPresent(Double.self, forKey: .smoothness) ?? 0.55
+        tiltSensitivity = try c.decodeIfPresent(Double.self, forKey: .tiltSensitivity) ?? 1.25
+        hoverTiltTolerance = try c.decodeIfPresent(Double.self, forKey: .hoverTiltTolerance) ?? 0.65
         hoverLift = try c.decodeIfPresent(Double.self, forKey: .hoverLift) ?? 10.0
-        holdMs = try c.decodeIfPresent(Double.self, forKey: .holdMs) ?? 60.0
+        holdMs = try c.decodeIfPresent(Double.self, forKey: .holdMs) ?? 120.0
         predictionMs = try c.decodeIfPresent(Double.self, forKey: .predictionMs) ?? 3.0
         alwaysShow = try c.decodeIfPresent(Bool.self, forKey: .alwaysShow) ?? false
         showShadow = try c.decodeIfPresent(Bool.self, forKey: .showShadow) ?? true

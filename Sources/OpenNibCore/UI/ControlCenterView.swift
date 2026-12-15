@@ -616,6 +616,23 @@ public struct ControlCenterView: View {
             GroupBox(l10n.t("ghostpen.motion_section")) {
                 VStack(alignment: .leading, spacing: 10) {
                     sliderRow(
+                        title: l10n.t("ghostpen.tilt_sensitivity"),
+                        value: ghostPenBinding(\.tiltSensitivity),
+                        range: 0.5...2.5,
+                        valueText: "\(l10n.formatDecimal(gp.tiltSensitivity, decimals: 2))x"
+                    )
+
+                    sliderRow(
+                        title: l10n.t("ghostpen.hover_tilt_tolerance"),
+                        value: ghostPenBinding(\.hoverTiltTolerance),
+                        range: 0.0...1.0,
+                        valueText: "\(Int((gp.hoverTiltTolerance * 100.0).rounded()))%"
+                    )
+                    Text(l10n.t("ghostpen.hover_tilt_tolerance_hint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    sliderRow(
                         title: l10n.t("ghostpen.smoothness"),
                         value: ghostPenBinding(\.smoothness),
                         range: 0.0...1.0,
@@ -766,8 +783,28 @@ public struct ControlCenterView: View {
         return VStack(alignment: .leading, spacing: 16) {
             GroupBox(l10n.t("pad.express_keys", ["count": "\(keyCount)"])) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Toggle(l10n.t("pad.capacitive_hud"), isOn: profileBinding(\.pad.capacitiveHUDEnabled))
-                    Divider()
+                    if telemetry.connectedSpec.hasCapacitiveExpressKeys {
+                        Toggle(l10n.t("pad.capacitive_hud"), isOn: profileBinding(\.pad.capacitiveHUDEnabled))
+                        Toggle(l10n.t("pad.capacitive_touch_to_press"), isOn: profileBinding(\.pad.capacitiveTouchToPress))
+                        Text(l10n.t("pad.capacitive_touch_to_press_hint"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if editingProfile.pad.capacitiveTouchToPress {
+                            sliderRow(
+                                title: l10n.t("pad.capacitive_touch_delay"),
+                                value: Binding(
+                                    get: { Double(editingProfile.pad.capacitiveTouchDelayMs) },
+                                    set: { v in
+                                        let snapped = Int((v / 10.0).rounded()) * 10
+                                        mutateEditingProfile { $0.pad.capacitiveTouchDelayMs = max(0, min(250, snapped)) }
+                                    }
+                                ),
+                                range: 0.0...250.0,
+                                valueText: "\(editingProfile.pad.capacitiveTouchDelayMs) ms"
+                            )
+                        }
+                        Divider()
+                    }
                     ForEach(0..<keyCount, id: \.self) { idx in
                         let posLabel = idx < half
                             ? l10n.t("pad.key_position_top", ["index": "\(idx + 1)"])

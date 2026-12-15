@@ -24,26 +24,36 @@ public struct GhostPenPreviewView: View {
     }
 
     public var body: some View {
-        let liveTiltX = telemetry.penInProximity
-            ? telemetry.tiltX * telemetry.connectedSpec.tiltMaxDegrees * (settings.flipTiltX ? -1.0 : 1.0)
-            : GhostPenPainter.defaultPreviewTiltX * (settings.flipTiltX ? -1.0 : 1.0)
-        let liveTiltY = telemetry.penInProximity
-            ? telemetry.tiltY * telemetry.connectedSpec.tiltMaxDegrees * (settings.flipTiltY ? -1.0 : 1.0)
-            : GhostPenPainter.defaultPreviewTiltY * (settings.flipTiltY ? -1.0 : 1.0)
-        let useFixed = settings.manualTilt || (telemetry.penInProximity && telemetry.ghostPenUsingFixedAngleFallback)
-        let effectivePressure = telemetry.penInProximity
-            ? telemetry.curvedPressure
-            : (settings.showPressureRing ? 0.55 : 0.0)
-        let effectiveEraser = telemetry.penInProximity ? (telemetry.toolKind == .eraser) : previewEraser
-        let effectiveLift: Double = {
+        let hoverNorm: Double = {
             guard telemetry.penInProximity,
                   telemetry.connectedSpec.supportsHoverDistance,
                   telemetry.curvedPressure <= 0.001 else {
                 return 0.0
             }
-            let hoverNorm = max(0.0, min(1.0, Double(telemetry.distance) / Double(max(1, telemetry.connectedSpec.maxHoverDistance))))
-            return hoverNorm * max(0.0, min(40.0, settings.hoverLift)) * 0.6
+            return max(0.0, min(1.0, Double(telemetry.distance) / Double(max(1, telemetry.connectedSpec.maxHoverDistance))))
         }()
+        let sens = max(0.5, min(2.5, settings.tiltSensitivity))
+        let hoverGain = 1.0 + hoverNorm * max(0.0, min(1.0, settings.hoverTiltTolerance)) * 0.85
+        let liveTiltX: Double = {
+            if telemetry.penInProximity {
+                let raw = telemetry.tiltX * telemetry.connectedSpec.tiltMaxDegrees * (settings.flipTiltX ? -1.0 : 1.0)
+                return max(-75.0, min(75.0, raw * sens * hoverGain))
+            }
+            return GhostPenPainter.defaultPreviewTiltX * (settings.flipTiltX ? -1.0 : 1.0)
+        }()
+        let liveTiltY: Double = {
+            if telemetry.penInProximity {
+                let raw = telemetry.tiltY * telemetry.connectedSpec.tiltMaxDegrees * (settings.flipTiltY ? -1.0 : 1.0)
+                return max(-75.0, min(75.0, raw * sens * hoverGain))
+            }
+            return GhostPenPainter.defaultPreviewTiltY * (settings.flipTiltY ? -1.0 : 1.0)
+        }()
+        let useFixed = settings.manualTilt || (telemetry.penInProximity && telemetry.ghostPenUsingFixedAngleFallback)
+        let effectivePressure = telemetry.penInProximity
+            ? telemetry.curvedPressure
+            : (settings.showPressureRing ? 0.55 : 0.0)
+        let effectiveEraser = telemetry.penInProximity ? (telemetry.toolKind == .eraser) : previewEraser
+        let effectiveLift = hoverNorm * max(0.0, min(40.0, settings.hoverLift)) * 0.6
 
         ZStack(alignment: .bottomLeading) {
             Canvas { context, size in

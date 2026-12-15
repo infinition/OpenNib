@@ -432,7 +432,7 @@ final class ProtocolParserTests: XCTestCase {
         XCTAssertEqual(tracker.tiltStatus(settings: cfg), .waiting)
         XCTAssertFalse(tracker.shouldUseFixedAngle(settings: cfg))
 
-        tracker.observeSample(rawX: 1000, rawY: 1000, tiltXNormalized: 0.25, tiltYNormalized: -0.15, distance: 10, toolID: 0x0823, spec: .intuosProSmall)
+        tracker.observeSample(rawX: 1000, rawY: 1000, tiltXNormalized: 0.25, tiltYNormalized: -0.15, distance: 10, isTipDown: false, toolID: 0x0823, spec: .intuosProSmall)
         XCTAssertEqual(tracker.tiltStatus(settings: cfg), .active)
         XCTAssertFalse(tracker.shouldUseFixedAngle(settings: cfg))
 
@@ -474,16 +474,23 @@ final class ProtocolParserTests: XCTestCase {
         XCTAssertFalse(tracker.shouldUseFixedAngle(settings: cfg))
         cfg.autoFallbackWithoutTilt = true
 
-        // 5. Unknown stylus reporting constant (0, 0) tilt across moving samples falls back, then recovers if tilt appears
+        // 5. Hovering upright with zero tilt must NOT falsely trigger fixed-angle fallback
         tracker.configureHardware(spec: .intuosProSmall)
         tracker.observeProximityEnter(toolID: 0x0842, spec: .intuosProSmall)
+        for i in 0..<(GhostPenCapabilityTracker.noTiltDetectionThreshold + 10) {
+            tracker.observeSample(rawX: 1000 + i * 20, rawY: 2000 + i * 10, tiltXNormalized: 0.0, tiltYNormalized: 0.0, distance: 45, isTipDown: false, toolID: 0x0842, spec: .intuosProSmall)
+        }
+        XCTAssertEqual(tracker.tiltStatus(settings: cfg), .waiting)
+        XCTAssertFalse(tracker.shouldUseFixedAngle(settings: cfg))
+
+        // 6. Unknown stylus reporting constant (0, 0) tilt across contact strokes falls back, then recovers if tilt appears
         for i in 0..<(GhostPenCapabilityTracker.noTiltDetectionThreshold + 5) {
-            tracker.observeSample(rawX: 1000 + i * 20, rawY: 2000 + i * 10, tiltXNormalized: 0.0, tiltYNormalized: 0.0, distance: 12, toolID: 0x0842, spec: .intuosProSmall)
+            tracker.observeSample(rawX: 1000 + i * 20, rawY: 2000 + i * 10, tiltXNormalized: 0.0, tiltYNormalized: 0.0, distance: 0, isTipDown: true, toolID: 0x0842, spec: .intuosProSmall)
         }
         XCTAssertEqual(tracker.tiltStatus(settings: cfg), .unavailableSignal)
         XCTAssertTrue(tracker.shouldUseFixedAngle(settings: cfg))
 
-        tracker.observeSample(rawX: 4000, rawY: 4000, tiltXNormalized: 0.30, tiltYNormalized: 0.10, distance: 8, toolID: 0x0842, spec: .intuosProSmall)
+        tracker.observeSample(rawX: 4000, rawY: 4000, tiltXNormalized: 0.30, tiltYNormalized: 0.10, distance: 8, isTipDown: false, toolID: 0x0842, spec: .intuosProSmall)
         XCTAssertEqual(tracker.tiltStatus(settings: cfg), .active)
         XCTAssertFalse(tracker.shouldUseFixedAngle(settings: cfg))
         XCTAssertTrue(tracker.hoverVariationObserved)
@@ -608,5 +615,101 @@ final class ProtocolParserTests: XCTestCase {
         XCTAssertTrue(missingInEN.isEmpty, "Keys missing in en.json: \(missingInEN)")
         XCTAssertFalse(enDict.values.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }))
         XCTAssertFalse(frDict.values.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }))
+    }
+
+    func testGhostPenHoverTiltToleranceAndContinuousIntermediateAngles() {
+        let motion = GhostPenMotion()
+        var settings = GhostPenSettings()
+        settings.enabled = true
+        settings.smoothness = 0.0 // raw response to verify exact intermediate scaling
+        settings.tiltSensitivity = 1.25
+        settings.hoverTiltTolerance = 0.70
+
+        // 1. Intermediate tilt angles map continuously and monotonically
+        var outputs: [Double] = []
+        var t = 1.0
+        for rawDeg in [8.0, 18.0, 32.0, 48.0] {
+            let input = GhostPenLiveInput(
+                inProximity: true,
+                tiltXDegrees: rawDeg,
+                tiltYDegrees: 0.0,
+                pressure: 0.5,
+                hoverNormalized: 0.0,
+                isTipDown: true,
+                lastSampleUptime: t
+            )
+            _ = motion.step(input: input, settings: settings, now: t + 0.016)
+            outputs.append(motion.tiltX)
+            t += 0.016
+        }
+        XCTAssertLessThan(outputs[0], outputs[1])
+        XCTAssertLessThan(outputs[1], outputs[2])
+        XCTAssertLessThan(outputs[2], outputs[3])
+
+        // 2. Lifting to high hover where EMR hardware drops tilt to (0, 0) holds the last reliable angle
+        let highHoverDrop = GhostPenLiveInput(
+            inProximity: true,
+            tiltXDegrees: 0.0,
+            tiltYDegrees: 0.0,
+            pressure: 0.0,
+            hoverNormalized: 0.85,
+            isTipDown: false,
+            lastSampleUptime: t
+        )
+        _ = motion.step(input: highHoverDrop, settings: settings, now: t + 0.016)
+        XCTAssertGreaterThan(motion.tiltX, 30.0, "High hover with dropped raw tilt should hold the last reliable tilt angle")
+    }
+
+    func testCapacitiveExpressKeyTouchToPressDebounceAndNoDoubleTrigger() {
+        var coord = CapacitiveExpressKeyCoordinator()
+
+        // 1. Non-compatible tablet ignores capacitive touch completely
+        let nonCompat = coord.updateCapacitiveTouch(mask: 0x01, keyCount: 6, enabled: true, hardwareSupported: false, delayMs: 0, now: 1.0)
+        XCTAssertTrue(nonCompat.transitions.isEmpty)
+        XCTAssertTrue(nonCompat.newlyPendingIndices.isEmpty)
+
+        // 2. Debounced capacitive touch: brief 20ms brush does not trigger
+        let r1 = coord.updateCapacitiveTouch(mask: 0x01, keyCount: 6, enabled: true, hardwareSupported: true, delayMs: 60, now: 2.0)
+        XCTAssertTrue(r1.transitions.isEmpty)
+        XCTAssertEqual(r1.newlyPendingIndices, [0])
+
+        let early = coord.evaluatePending(keyCount: 6, enabled: true, hardwareSupported: true, delayMs: 60, now: 2.02)
+        XCTAssertTrue(early.isEmpty)
+
+        // Lift finger before 60ms -> cancelled cleanly
+        let liftEarly = coord.updateCapacitiveTouch(mask: 0x00, keyCount: 6, enabled: true, hardwareSupported: true, delayMs: 60, now: 2.03)
+        XCTAssertTrue(liftEarly.transitions.isEmpty)
+        let afterLift = coord.evaluatePending(keyCount: 6, enabled: true, hardwareSupported: true, delayMs: 60, now: 2.10)
+        XCTAssertTrue(afterLift.isEmpty)
+
+        // 3. Sustained touch >= 60ms activates once; physical press on same key does NOT double-trigger
+        let r2 = coord.updateCapacitiveTouch(mask: 0x02, keyCount: 6, enabled: true, hardwareSupported: true, delayMs: 60, now: 3.0)
+        XCTAssertEqual(r2.newlyPendingIndices, [1])
+        let ready = coord.evaluatePending(keyCount: 6, enabled: true, hardwareSupported: true, delayMs: 60, now: 3.065)
+        XCTAssertEqual(ready.count, 1)
+        XCTAssertEqual(ready[0].index, 1)
+        XCTAssertEqual(ready[0].pressed, true)
+
+        let physDown = coord.updatePhysical(mask: 0x02, keyCount: 6, capacitiveEnabled: true, hardwareSupported: true)
+        XCTAssertTrue(physDown.isEmpty, "Physical press on already touch-activated key must not double-trigger")
+
+        let physUp = coord.updatePhysical(mask: 0x00, keyCount: 6, capacitiveEnabled: true, hardwareSupported: true)
+        XCTAssertTrue(physUp.isEmpty, "Releasing physical switch while finger remains on capacitive sensor stays held")
+
+        let touchUp = coord.updateCapacitiveTouch(mask: 0x00, keyCount: 6, enabled: true, hardwareSupported: true, delayMs: 60, now: 3.20)
+        XCTAssertEqual(touchUp.transitions.count, 1)
+        XCTAssertEqual(touchUp.transitions[0].index, 1)
+        XCTAssertEqual(touchUp.transitions[0].pressed, false)
+
+        // 4. Instant mode (0ms) + disabling option cleanly releases held key
+        let instant = coord.updateCapacitiveTouch(mask: 0x04, keyCount: 6, enabled: true, hardwareSupported: true, delayMs: 0, now: 4.0)
+        XCTAssertEqual(instant.transitions.count, 1)
+        XCTAssertEqual(instant.transitions[0].index, 2)
+        XCTAssertEqual(instant.transitions[0].pressed, true)
+
+        let disabled = coord.setCapacitiveEnabled(false, hardwareSupported: true, keyCount: 6)
+        XCTAssertEqual(disabled.count, 1)
+        XCTAssertEqual(disabled[0].index, 2)
+        XCTAssertEqual(disabled[0].pressed, false)
     }
 }

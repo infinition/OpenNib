@@ -13,6 +13,7 @@ public struct TabletSpec: Sendable, Equatable {
     public let expressKeyCount: Int
     public let hasTouchRing: Bool
     public let hasTouch: Bool
+    public let hasCapacitiveExpressKeys: Bool
     public let supportsTilt: Bool
     public let supportsHoverDistance: Bool
     public let maxHoverDistance: Int
@@ -31,6 +32,7 @@ public struct TabletSpec: Sendable, Equatable {
         expressKeyCount: Int,
         hasTouchRing: Bool,
         hasTouch: Bool,
+        hasCapacitiveExpressKeys: Bool = true,
         supportsTilt: Bool = true,
         supportsHoverDistance: Bool = true,
         maxHoverDistance: Int = 63,
@@ -48,6 +50,7 @@ public struct TabletSpec: Sendable, Equatable {
         self.expressKeyCount = expressKeyCount
         self.hasTouchRing = hasTouchRing
         self.hasTouch = hasTouch
+        self.hasCapacitiveExpressKeys = hasCapacitiveExpressKeys
         self.supportsTilt = supportsTilt
         self.supportsHoverDistance = supportsHoverDistance
         self.maxHoverDistance = maxHoverDistance

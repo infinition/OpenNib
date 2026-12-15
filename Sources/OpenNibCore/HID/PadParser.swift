@@ -143,3 +143,157 @@ public final class PadParser: @unchecked Sendable {
         return out
     }
 }
+
+/// Pure state machine combining mechanical ExpressKey switches with optional capacitive touch-to-press
+/// (for compatible tablets such as Intuos5 / Intuos Pro Gen 1). Guarantees zero double-triggers when
+/// both touching and clicking the same key, debounces accidental brushes, and cleanly releases keys.
+public struct CapacitiveExpressKeyCoordinator: Sendable {
+    public private(set) var physicalMask: UInt8 = 0
+    public private(set) var touchedMask: UInt8 = 0
+    public private(set) var capacitiveActivatedMask: UInt8 = 0
+    public private(set) var effectiveMask: UInt8 = 0
+    private var touchStartTimes: [Int: TimeInterval] = [:]
+
+    public init() {}
+
+    public mutating func reset(keyCount: Int = 8) -> [(index: Int, pressed: Bool)] {
+        let prev = effectiveMask
+        physicalMask = 0
+        touchedMask = 0
+        capacitiveActivatedMask = 0
+        effectiveMask = 0
+        touchStartTimes.removeAll()
+
+        var releases: [(Int, Bool)] = []
+        for i in 0..<min(8, keyCount) {
+            if (prev & UInt8(1 << i)) != 0 {
+                releases.append((i, false))
+            }
+        }
+        return releases
+    }
+
+    public mutating func updatePhysical(
+        mask: UInt8,
+        keyCount: Int,
+        capacitiveEnabled: Bool,
+        hardwareSupported: Bool
+    ) -> [(index: Int, pressed: Bool)] {
+        physicalMask = mask
+        for i in 0..<min(8, keyCount) {
+            if (mask & UInt8(1 << i)) != 0 {
+                touchStartTimes.removeValue(forKey: i)
+            }
+        }
+        return reconcile(keyCount: keyCount, capacitiveEnabled: capacitiveEnabled, hardwareSupported: hardwareSupported)
+    }
+
+    public mutating func updateCapacitiveTouch(
+        mask: UInt8,
+        keyCount: Int,
+        enabled: Bool,
+        hardwareSupported: Bool,
+        delayMs: Int,
+        now: TimeInterval
+    ) -> (transitions: [(index: Int, pressed: Bool)], newlyPendingIndices: [Int]) {
+        guard hardwareSupported && enabled else {
+            touchedMask = 0
+            capacitiveActivatedMask = 0
+            touchStartTimes.removeAll()
+            let transitions = reconcile(keyCount: keyCount, capacitiveEnabled: false, hardwareSupported: hardwareSupported)
+            return (transitions, [])
+        }
+
+        let prevTouched = touchedMask
+        touchedMask = mask
+
+        var newlyPending: [Int] = []
+        let clampedDelay = max(0, min(500, delayMs))
+
+        for i in 0..<min(8, keyCount) {
+            let bit = UInt8(1 << i)
+            let isTouched = (mask & bit) != 0
+            let wasTouched = (prevTouched & bit) != 0
+
+            if isTouched && !wasTouched {
+                if clampedDelay == 0 {
+                    capacitiveActivatedMask |= bit
+                    touchStartTimes.removeValue(forKey: i)
+                } else if (capacitiveActivatedMask & bit) == 0 && (physicalMask & bit) == 0 {
+                    touchStartTimes[i] = now
+                    newlyPending.append(i)
+                }
+            } else if !isTouched {
+                touchStartTimes.removeValue(forKey: i)
+                capacitiveActivatedMask &= ~bit
+            }
+        }
+
+        let transitions = reconcile(keyCount: keyCount, capacitiveEnabled: true, hardwareSupported: true)
+        return (transitions, newlyPending)
+    }
+
+    public mutating func evaluatePending(
+        keyCount: Int,
+        enabled: Bool,
+        hardwareSupported: Bool,
+        delayMs: Int,
+        now: TimeInterval
+    ) -> [(index: Int, pressed: Bool)] {
+        guard hardwareSupported && enabled else {
+            capacitiveActivatedMask = 0
+            touchStartTimes.removeAll()
+            return reconcile(keyCount: keyCount, capacitiveEnabled: false, hardwareSupported: hardwareSupported)
+        }
+
+        let delaySec = Double(max(0, min(500, delayMs))) / 1000.0
+        for (idx, startTime) in touchStartTimes {
+            guard idx >= 0 && idx < min(8, keyCount) else {
+                touchStartTimes.removeValue(forKey: idx)
+                continue
+            }
+            let bit = UInt8(1 << idx)
+            if (touchedMask & bit) == 0 {
+                touchStartTimes.removeValue(forKey: idx)
+            } else if (now - startTime) >= delaySec - 0.001 {
+                capacitiveActivatedMask |= bit
+                touchStartTimes.removeValue(forKey: idx)
+            }
+        }
+
+        return reconcile(keyCount: keyCount, capacitiveEnabled: true, hardwareSupported: true)
+    }
+
+    public mutating func setCapacitiveEnabled(
+        _ enabled: Bool,
+        hardwareSupported: Bool,
+        keyCount: Int
+    ) -> [(index: Int, pressed: Bool)] {
+        if !enabled || !hardwareSupported {
+            capacitiveActivatedMask = 0
+            touchStartTimes.removeAll()
+        }
+        return reconcile(keyCount: keyCount, capacitiveEnabled: enabled, hardwareSupported: hardwareSupported)
+    }
+
+    private mutating func reconcile(
+        keyCount: Int,
+        capacitiveEnabled: Bool,
+        hardwareSupported: Bool
+    ) -> [(index: Int, pressed: Bool)] {
+        let capMask: UInt8 = (capacitiveEnabled && hardwareSupported) ? capacitiveActivatedMask : 0
+        let newEffective = physicalMask | capMask
+        let diff = newEffective ^ effectiveMask
+        guard diff != 0 else { return [] }
+
+        effectiveMask = newEffective
+        var transitions: [(Int, Bool)] = []
+        for i in 0..<min(8, keyCount) {
+            let bit = UInt8(1 << i)
+            if (diff & bit) != 0 {
+                transitions.append((i, (newEffective & bit) != 0))
+            }
+        }
+        return transitions
+    }
+}

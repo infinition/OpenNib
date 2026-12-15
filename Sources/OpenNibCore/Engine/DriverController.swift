@@ -51,6 +51,14 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
 
     // Held ExpressKey action map (to cleanly release modifiers/keys on release or profile switch)
     private var activeExpressActions: [Int: DriverAction] = [:]
+    private var capacitiveKeyCoordinator = CapacitiveExpressKeyCoordinator()
+    private let capacitiveKeyQueue = DispatchQueue(label: "com.infinition.OpenNib.CapacitiveKeys", qos: .userInteractive)
+    private var capacitivePendingWorkItems: [Int: DispatchWorkItem] = [:]
+
+    // Last valid Ghost Pen telemetry for high-hover (.inRange) continuity
+    private var lastGhostPenTiltXDeg: Double = 0.0
+    private var lastGhostPenTiltYDeg: Double = 0.0
+    private var lastGhostPenIsEraser: Bool = false
 
     private var workspaceObservers: [NSObjectProtocol] = []
     private var permissionPollTask: Task<Void, Never>?
@@ -92,6 +100,7 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         }
         workspaceObservers.removeAll()
         ghostPenOverlay.stop()
+        resetCapacitiveKeys()
         injector.releaseAllSyntheticModifiers()
         gestureEngine.cancelActiveGesture()
         hidManager.stop()
@@ -149,6 +158,8 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         activeProfile = newActive
         stateLock.unlock()
 
+        reconcileCapacitiveKeyToggle(profile: newActive)
+
         ConfigStore.save(copy)
         L10n.shared.setLanguage(copy.language)
         telemetry.activeProfileID = newActive.id
@@ -199,6 +210,8 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         }
         activeProfile = found
         stateLock.unlock()
+
+        reconcileCapacitiveKeyToggle(profile: found)
 
         telemetry.activeProfileID = found.id
         telemetry.activeRingModeIndex = found.pad.activeRingModeIndex
@@ -289,6 +302,7 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         penParser.reset()
         padParser.reset()
         touchParser.reset()
+        resetCapacitiveKeys()
         gestureEngine.cancelActiveGesture()
         injector.releaseAllSyntheticModifiers()
         hidManager.resetConnection()
@@ -453,6 +467,7 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         penParser.reset()
         padParser.reset()
         touchParser.reset()
+        resetCapacitiveKeys()
         gestureEngine.cancelActiveGesture()
         injector.releaseAllSyntheticModifiers()
         tipDown = false
@@ -652,6 +667,27 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
 
         case .inRange:
             gestureEngine.notifyPenProximity(inProximity: true, now: now)
+            stateLock.lock()
+            let inRangeFixed = ghostPenCapabilities.shouldUseFixedAngle(settings: config.ghostPen)
+            stateLock.unlock()
+
+            let inRangeInput = GhostPenLiveInput(
+                inProximity: true,
+                screenPointQuartz: lastScreenPoint,
+                hasScreenPoint: lastScreenPoint != .zero,
+                tiltXDegrees: lastGhostPenTiltXDeg,
+                tiltYDegrees: lastGhostPenTiltYDeg,
+                pressure: 0.0,
+                hoverNormalized: 1.0,
+                isTipDown: false,
+                isEraser: lastGhostPenIsEraser,
+                isLeftHanded: penCfg.leftHanded,
+                hardwareSupportsTilt: spec.supportsTilt,
+                hardwareSupportsHover: spec.supportsHoverDistance,
+                toolSupportsTilt: StylusToolKind.toolSupportsTilt(penParser.currentToolID),
+                lastSampleUptime: now
+            )
+            ghostPenOverlay.updateFromHID(input: inRangeInput, useFixedAngle: inRangeFixed)
 
         case .sample(let sample):
             gestureEngine.notifyPenProximity(inProximity: true, now: now)
@@ -835,6 +871,7 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
                 tiltXNormalized: sample.tiltX,
                 tiltYNormalized: sample.tiltY,
                 distance: sample.distance,
+                isTipDown: isTipPressed,
                 toolID: sample.toolID,
                 spec: spec
             )
@@ -847,16 +884,24 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
             let hoverNorm = spec.supportsHoverDistance
                 ? max(0.0, min(1.0, Double(sample.distance) / Double(max(1, spec.maxHoverDistance))))
                 : 0.0
+            let tiltXDeg = tiltX * spec.tiltMaxDegrees
+            let tiltYDeg = tiltY * spec.tiltMaxDegrees
+            if hypot(tiltXDeg, tiltYDeg) >= 2.0 {
+                lastGhostPenTiltXDeg = tiltXDeg
+                lastGhostPenTiltYDeg = tiltYDeg
+            }
+            lastGhostPenIsEraser = (sample.toolKind == .eraser && !isEraserDisabled)
+
             let gpInput = GhostPenLiveInput(
                 inProximity: true,
                 screenPointQuartz: screenPt,
                 hasScreenPoint: true,
-                tiltXDegrees: tiltX * spec.tiltMaxDegrees,
-                tiltYDegrees: tiltY * spec.tiltMaxDegrees,
+                tiltXDegrees: tiltXDeg,
+                tiltYDegrees: tiltYDeg,
                 pressure: curvedP,
                 hoverNormalized: hoverNorm,
                 isTipDown: isTipPressed,
-                isEraser: sample.toolKind == .eraser && !isEraserDisabled,
+                isEraser: lastGhostPenIsEraser,
                 isLeftHanded: penCfg.leftHanded,
                 hardwareSupportsTilt: spec.supportsTilt,
                 hardwareSupportsHover: spec.supportsHoverDistance,
@@ -964,19 +1009,78 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         for ev in events {
             switch ev {
             case .expressKeyChanged(let index, let pressed):
-                if pressed {
-                    if index < padCfg.expressKeys.count {
-                        let action = padCfg.expressKeys[index]
-                        activeExpressActions[index] = action
-                        executeAction(action, pressed: true)
+                capacitiveKeyQueue.async { [weak self] in
+                    guard let self else { return }
+                    let currentPad = self.currentProfile().pad
+                    let currentSpec = self.currentSpec()
+                    var nextPhysical = self.capacitiveKeyCoordinator.physicalMask
+                    let bit = UInt8(1 << index)
+                    if pressed {
+                        nextPhysical |= bit
+                    } else {
+                        nextPhysical &= ~bit
                     }
-                } else {
-                    if let heldAction = activeExpressActions.removeValue(forKey: index) {
-                        executeAction(heldAction, pressed: false)
-                    }
+                    self.capacitivePendingWorkItems.removeValue(forKey: index)?.cancel()
+                    let transitions = self.capacitiveKeyCoordinator.updatePhysical(
+                        mask: nextPhysical,
+                        keyCount: currentSpec.expressKeyCount,
+                        capacitiveEnabled: currentPad.capacitiveTouchToPress,
+                        hardwareSupported: currentSpec.hasCapacitiveExpressKeys
+                    )
+                    self.applyExpressKeyTransitions(transitions, padCfg: currentPad)
                 }
 
             case .capacitiveHoverChanged(let mask):
+                if spec.hasCapacitiveExpressKeys && padCfg.capacitiveTouchToPress {
+                    let delayMs = padCfg.capacitiveTouchDelayMs
+                    let keyCount = spec.expressKeyCount
+                    capacitiveKeyQueue.async { [weak self] in
+                        guard let self else { return }
+                        let currentPad = self.currentProfile().pad
+                        let currentSpec = self.currentSpec()
+                        let result = self.capacitiveKeyCoordinator.updateCapacitiveTouch(
+                            mask: mask,
+                            keyCount: keyCount,
+                            enabled: currentPad.capacitiveTouchToPress,
+                            hardwareSupported: currentSpec.hasCapacitiveExpressKeys,
+                            delayMs: delayMs,
+                            now: now
+                        )
+                        self.applyExpressKeyTransitions(result.transitions, padCfg: currentPad)
+
+                        // Cancel timers for keys no longer touched
+                        for (idx, item) in self.capacitivePendingWorkItems {
+                            if (mask & UInt8(1 << idx)) == 0 {
+                                item.cancel()
+                                self.capacitivePendingWorkItems.removeValue(forKey: idx)
+                            }
+                        }
+
+                        // Schedule debounce activation timers for newly touched keys
+                        for idx in result.newlyPendingIndices {
+                            self.capacitivePendingWorkItems[idx]?.cancel()
+                            let work = DispatchWorkItem { [weak self] in
+                                guard let self else { return }
+                                self.capacitivePendingWorkItems.removeValue(forKey: idx)
+                                let latestPad = self.currentProfile().pad
+                                let latestSpec = self.currentSpec()
+                                let ready = self.capacitiveKeyCoordinator.evaluatePending(
+                                    keyCount: latestSpec.expressKeyCount,
+                                    enabled: latestPad.capacitiveTouchToPress,
+                                    hardwareSupported: latestSpec.hasCapacitiveExpressKeys,
+                                    delayMs: latestPad.capacitiveTouchDelayMs,
+                                    now: ProcessInfo.processInfo.systemUptime
+                                )
+                                self.applyExpressKeyTransitions(ready, padCfg: latestPad)
+                            }
+                            self.capacitivePendingWorkItems[idx] = work
+                            self.capacitiveKeyQueue.asyncAfter(
+                                deadline: .now() + .milliseconds(max(1, delayMs)),
+                                execute: work
+                            )
+                        }
+                    }
+                }
                 if padCfg.capacitiveHUDEnabled {
                     Task { @MainActor [weak self] in
                         guard let self else { return }
@@ -1009,16 +1113,72 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
             case .stateUpdated(let state):
                 if state != lastPadState {
                     lastPadState = state
-                    Task { @MainActor [weak self] in
+                    capacitiveKeyQueue.async { [weak self] in
                         guard let self else { return }
-                        self.telemetry.expressKeysPressedMask = state.expressKeysPressedMask
-                        self.telemetry.expressKeysTouchedMask = state.expressKeysTouchedMask
-                        self.telemetry.ringButtonPressed = state.ringButtonPressed
-                        self.telemetry.ringTouching = state.ringTouching
-                        self.telemetry.ringPosition = state.ringPosition
+                        let effectiveMask = self.capacitiveKeyCoordinator.effectiveMask | state.expressKeysPressedMask
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            self.telemetry.expressKeysPressedMask = effectiveMask
+                            self.telemetry.expressKeysTouchedMask = state.expressKeysTouchedMask
+                            self.telemetry.ringButtonPressed = state.ringButtonPressed
+                            self.telemetry.ringTouching = state.ringTouching
+                            self.telemetry.ringPosition = state.ringPosition
+                        }
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - ExpressKey Execution & Capacitive Lifecycle
+
+    private func applyExpressKeyTransitions(_ transitions: [(index: Int, pressed: Bool)], padCfg: PadSettings) {
+        guard !transitions.isEmpty else { return }
+        for (index, pressed) in transitions {
+            if pressed {
+                if index < padCfg.expressKeys.count {
+                    let action = padCfg.expressKeys[index]
+                    activeExpressActions[index] = action
+                    executeAction(action, pressed: true)
+                }
+            } else {
+                if let heldAction = activeExpressActions.removeValue(forKey: index) {
+                    executeAction(heldAction, pressed: false)
+                }
+            }
+        }
+        let effectiveMask = capacitiveKeyCoordinator.effectiveMask
+        Task { @MainActor [weak self] in
+            self?.telemetry.expressKeysPressedMask = effectiveMask
+        }
+    }
+
+    private func reconcileCapacitiveKeyToggle(profile: AppProfile) {
+        let spec = currentSpec()
+        capacitiveKeyQueue.async { [weak self] in
+            guard let self else { return }
+            if !profile.pad.capacitiveTouchToPress || !spec.hasCapacitiveExpressKeys {
+                for item in self.capacitivePendingWorkItems.values { item.cancel() }
+                self.capacitivePendingWorkItems.removeAll()
+            }
+            let transitions = self.capacitiveKeyCoordinator.setCapacitiveEnabled(
+                profile.pad.capacitiveTouchToPress,
+                hardwareSupported: spec.hasCapacitiveExpressKeys,
+                keyCount: spec.expressKeyCount
+            )
+            self.applyExpressKeyTransitions(transitions, padCfg: profile.pad)
+        }
+    }
+
+    private func resetCapacitiveKeys() {
+        let spec = currentSpec()
+        let pad = currentProfile().pad
+        capacitiveKeyQueue.async { [weak self] in
+            guard let self else { return }
+            for item in self.capacitivePendingWorkItems.values { item.cancel() }
+            self.capacitivePendingWorkItems.removeAll()
+            let releases = self.capacitiveKeyCoordinator.reset(keyCount: spec.expressKeyCount)
+            self.applyExpressKeyTransitions(releases, padCfg: pad)
         }
     }
 
