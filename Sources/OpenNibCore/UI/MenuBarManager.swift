@@ -107,11 +107,26 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         touchItem.state = profile.touch.enabled ? .on : .off
         menu.addItem(touchItem)
 
+        // Capacitive ExpressKeys touch-to-press toggle (compatible tablets only)
+        if telemetry.connectedSpec.hasCapacitiveExpressKeys {
+            let capPressItem = NSMenuItem(title: l10n.t("menu.capacitive_touch_to_press"), action: #selector(handleToggleCapacitiveTouchToPress), keyEquivalent: "")
+            capPressItem.target = self
+            capPressItem.state = profile.pad.capacitiveTouchToPress ? .on : .off
+            menu.addItem(capPressItem)
+        }
+
         // Ghost Pen overlay toggle
+        let ghostPenCfg = controller.currentConfig().ghostPen
         let ghostPenItem = NSMenuItem(title: l10n.t("menu.ghost_pen_enabled"), action: #selector(handleToggleGhostPen), keyEquivalent: "")
         ghostPenItem.target = self
-        ghostPenItem.state = controller.currentConfig().ghostPen.enabled ? .on : .off
+        ghostPenItem.state = ghostPenCfg.enabled ? .on : .off
         menu.addItem(ghostPenItem)
+
+        // Apple Pencil (Sidecar) & system tablets toggle
+        let applePencilItem = NSMenuItem(title: l10n.t("menu.apple_pencil_sidecar_enabled"), action: #selector(handleToggleSystemTablets), keyEquivalent: "")
+        applePencilItem.target = self
+        applePencilItem.state = (ghostPenCfg.enabled && ghostPenCfg.followSystemTablets) ? .on : .off
+        menu.addItem(applePencilItem)
 
         // Accessibility warning if needed
         if !EventInjector.isAccessibilityTrusted(prompt: false) {
@@ -152,6 +167,14 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func handleToggleGhostPen() {
         controller.toggleGhostPenEnabled()
+    }
+
+    @objc private func handleToggleSystemTablets() {
+        controller.toggleSystemTabletsEnabled()
+    }
+
+    @objc private func handleToggleCapacitiveTouchToPress() {
+        controller.toggleCapacitiveTouchToPress()
     }
 
     @objc private func handleCycleRing() {

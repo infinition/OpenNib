@@ -598,6 +598,19 @@ final class ProtocolParserTests: XCTestCase {
         controller.toggleGhostPenEnabled()
         XCTAssertEqual(controller.currentConfig().ghostPen.enabled, before)
 
+        let beforeSidecar = controller.currentConfig().ghostPen.followSystemTablets
+        controller.toggleSystemTabletsEnabled()
+        XCTAssertEqual(controller.currentConfig().ghostPen.followSystemTablets, !beforeSidecar)
+        controller.toggleSystemTabletsEnabled()
+        XCTAssertEqual(controller.currentConfig().ghostPen.followSystemTablets, beforeSidecar)
+        controller.updateConfig { $0.ghostPen.enabled = before }
+
+        let beforeCap = controller.currentProfile().pad.capacitiveTouchToPress
+        controller.toggleCapacitiveTouchToPress()
+        XCTAssertEqual(controller.currentProfile().pad.capacitiveTouchToPress, !beforeCap)
+        controller.toggleCapacitiveTouchToPress()
+        XCTAssertEqual(controller.currentProfile().pad.capacitiveTouchToPress, beforeCap)
+
         // Verify strict EN / FR key parity
         let testFile = URL(fileURLWithPath: #filePath)
         let repoRoot = testFile

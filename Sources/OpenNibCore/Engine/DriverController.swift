@@ -294,6 +294,34 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
     }
 
     @MainActor
+    public func toggleSystemTabletsEnabled() {
+        var newState = false
+        updateConfig { cfg in
+            cfg.ghostPen.followSystemTablets.toggle()
+            newState = cfg.ghostPen.followSystemTablets
+            if newState && !cfg.ghostPen.enabled {
+                cfg.ghostPen.enabled = true
+            }
+        }
+        let msg = L10n.shared.t(newState ? "ghostpen.hud_sidecar_on" : "ghostpen.hud_sidecar_off")
+        hudDelegate?.showToast(title: msg)
+    }
+
+    @MainActor
+    public func toggleCapacitiveTouchToPress() {
+        let targetID = currentProfile().id
+        var newState = false
+        updateConfig { cfg in
+            if let idx = cfg.profiles.firstIndex(where: { $0.id == targetID }) {
+                cfg.profiles[idx].pad.capacitiveTouchToPress.toggle()
+                newState = cfg.profiles[idx].pad.capacitiveTouchToPress
+            }
+        }
+        let msg = L10n.shared.t(newState ? "pad.hud_capacitive_press_on" : "pad.hud_capacitive_press_off")
+        hudDelegate?.showToast(title: msg)
+    }
+
+    @MainActor
     private func syncGhostPenCapabilityTelemetry() {
         stateLock.lock()
         let gpCfg = config.ghostPen
