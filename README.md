@@ -4,7 +4,7 @@
 
 # OpenNib
 
-**An open-source native macOS driver for legacy USB and 2.4 GHz wireless pen tablets. Full stylus pressure, tilt, eraser, ExpressKeys, Touch Ring LEDs, radial menu and multi-touch on Apple Silicon and modern macOS.**
+**An open-source native macOS driver for legacy USB and 2.4 GHz wireless pen tablets. Full stylus pressure, tilt, eraser, ExpressKeys (with optional capacitive touch-to-press), Touch Ring LEDs, radial menu, multi-touch, and optional Ghost Pen / Apple Pencil (Sidecar) virtual stylus overlay on Apple Silicon and modern macOS.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple)
@@ -45,6 +45,7 @@ Both direct USB and the 2.4 GHz USB Wireless Receiver (`056a:0084`) are supporte
 | Intuos5 Touch Medium | PTH-650 | `0x0027` | 44,704 x 27,940 | 2,048 | 8 + Touch Ring |
 | Intuos5 Touch Large | PTH-850 | `0x0028` | 65,024 x 40,640 | 2,048 | 8 + Touch Ring |
 | Wireless Accessory Kit | 2.4 GHz RF Dongle | `0x0084` | Auto-detected | 2,048 | Paired tablet |
+| Apple Pencil via Sidecar | 1st gen, 2nd gen, USB-C, Pro | macOS Sidecar | iPad display | Gen 1 / 2 / Pro (tilt on all) | Ghost Pen overlay (read-only) |
 
 ### Features
 
@@ -52,7 +53,8 @@ Both direct USB and the 2.4 GHz USB Wireless Receiver (`056a:0084`) are supporte
 - **Ghost Pen Overlay (Optional)**: opt-in click-through virtual pen rendered at the cursor for tutorials, streams, and visual pen feedback, adapted from [Ghost Pen](https://github.com/iretional/ghost-pen). Supports 7 styles (Digital 3D, Sharp 3D, Flat 2D, and Apple Pencil 1st gen, 2nd gen, USB-C, and Pro), real-time tilt with One-Euro smoothing, adjustable tilt sensitivity and hover tilt tolerance, pressure ring (automatically omitted for Apple Pencil USB-C), hover lift, ground shadow, eraser look, optional read-only Apple Pencil (Sidecar) and system tablet tracking, customizable colors, menu bar and ExpressKey toggle, zero idle overhead when disabled, and automatic fixed-angle fallback for tablets or styli without tilt support.
 - **Mapping**: multi-monitor target selection, Force Proportions aspect lock, interactive drag-and-resize active area editor, 180-degree left-handed rotation, and Precision Mode hold.
 - **Stylus buttons**: remappable lower and upper barrel switches with Hover Click support and real mouse deltas for 3D viewport navigation.
-- **ExpressKeys and Touch Ring**: 6 or 8 remappable ExpressKeys (shortcuts, held modifiers, clicks, driver actions), capacitive touch HUD preview, optional capacitive touch-to-press activation with anti-brush delay on compatible tablets, 72-tick Touch Ring with 4 switchable modes, physical Touch Ring LED and corner crop-mark LED brightness control (both wired USB and wireless).
+- **ExpressKeys and Touch Ring**: 6 or 8 remappable ExpressKeys (shortcuts, held modifiers merged cleanly into physical keyboard/mouse input, clicks, driver actions), capacitive touch HUD preview, optional capacitive touch-to-press activation with anti-brush delay on compatible tablets, 72-tick Touch Ring with 4 switchable modes, physical Touch Ring LED and corner crop-mark LED brightness control (both wired USB and wireless).
+- **Menu bar quick toggles**: enable or disable Multi-Touch, capacitive touch-to-press ExpressKeys, Ghost Pen overlay, and Apple Pencil (Sidecar) tracking directly from the menu bar icon.
 - **Radial Menu**: customizable 8-slice floating circular menu opened at the cursor.
 - **Multi-Touch**: automatic palm rejection with configurable cooldown, isotropic 1-finger trackpad with acceleration, tap-to-click and double-tap drag, 2-finger smooth scroll with momentum, 2-finger right-click tap, native macOS pinch-to-zoom (`Magnify` or scroll/shortcut fallbacks), native 2-finger rotate, 3-finger drag or Mission Control / Expose / Space swipes, 3-finger and 4-finger taps.
 - **Wireless battery monitoring**: real-time battery percentage, charging status, and configurable low-battery alert.
@@ -110,7 +112,7 @@ To also package a distributable `.dmg` and `.zip` with SHA-256 checksums:
 
 - `Sources/OpenNibCore/HID`: real-time `IOHIDManager` loop handling wired USB (`0xFF0D`, `0xFF00`) and wireless dongle (`0xFF01`, `0x000D`, `0xFF00`) interfaces, plus pure Swift packet parsers (`PenParser`, `PadParser`, `TouchParser`).
 - `Sources/OpenNibCore/Engine`: coordinate mapping, pressure curves, Quartz `CGEvent` injection (`EventInjector`), multi-touch gesture recognizer (`GestureEngine`), and central orchestration (`DriverController`).
-- `Sources/OpenNibCore/GhostPen`: optional native Swift/CoreGraphics port of [Ghost Pen](https://github.com/iretional/ghost-pen) (`GhostPenRenderer`, `GhostPenMotion`, `GhostPenOverlayManager`) with runtime tilt/hover capability detection.
+- `Sources/OpenNibCore/GhostPen`: optional native Swift/CoreGraphics port of [Ghost Pen](https://github.com/iretional/ghost-pen) (`GhostPenRenderer`, `GhostPenMotion`, `GhostPenOverlayManager`, `SystemTabletObserver`) with runtime tilt/hover capability detection and read-only Sidecar / Apple Pencil observation.
 - `Sources/OpenNibCore/UI`: SwiftUI Control Center, menu bar controller, floating HUDs, Radial Menu, live hardware visualizer, Ghost Pen preview, and AppKit pressure/tilt test pad.
 - `locales/`: externalized `en.json` and `fr.json` translation tables.
 
@@ -147,6 +149,7 @@ La connexion USB filaire et le dongle USB sans fil 2.4 GHz (`056a:0084`) sont pr
 | Intuos5 Touch Medium | PTH-650 | `0x0027` | 44 704 x 27 940 | 2 048 | 8 + Touch Ring |
 | Intuos5 Touch Large | PTH-850 | `0x0028` | 65 024 x 40 640 | 2 048 | 8 + Touch Ring |
 | Kit sans fil | Recepteur 2.4 GHz | `0x0084` | Auto-detectee | 2 048 | Tablette appairee |
+| Apple Pencil via Sidecar | 1re gen, 2e gen, USB-C, Pro | macOS Sidecar | Ecran iPad | Gen 1 / 2 / Pro (tilt sur tous) | Overlay Ghost Pen (lecture seule) |
 
 ### Fonctionnalites
 
@@ -154,7 +157,8 @@ La connexion USB filaire et le dongle USB sans fil 2.4 GHz (`056a:0084`) sont pr
 - **Overlay Ghost Pen (Optionnel)** : stylet virtuel non-intrusif affiche au curseur pour les tutoriels, streams ou le retour visuel, adapte de [Ghost Pen](https://github.com/iretional/ghost-pen). Sept styles (Digital 3D, Pointu 3D, Plat 2D, ainsi que Apple Pencil 1re gen, 2e gen, USB-C et Pro), inclinaison temps reel avec filtre One-Euro, sensibilite et tolerance d'inclinaison en survol reglables, anneau de pression (masque automatiquement sur Apple Pencil USB-C), elevation au survol, ombre portee, mode gomme, suivi passif optionnel d'Apple Pencil via Sidecar et des tablettes systeme, couleurs personnalisables, activation rapide depuis la barre de menus ou une ExpressKey, zero consommation au repos ou desactive, et repli automatique en angle fixe pour les tablettes ou stylets sans inclinaison.
 - **Mappage** : selection d'ecran multi-moniteur, verrouillage des proportions, editeur visuel de zone active (glisser-deposer et redimensionnement), mode gaucher 180 degres et Mode Precision.
 - **Boutons du stylet** : 2 boutons entierement remappables avec clic au survol et deltas souris reels pour la navigation 3D (orbite, pan, rayon de brosse dans 3DCoat).
-- **ExpressKeys et Touch Ring** : 6 ou 8 ExpressKeys configurables (raccourcis, modificateurs maintenus, clics souris, actions du pilote), apercu HUD au toucher capacitif, activation tactile optionnelle sans clic physique (avec delai anti-effleurement sur tablettes compatibles), Touch Ring 72 pas a 4 modes avec pilotage reel des 4 LEDs du ring et des 4 LEDs de coins (en USB filaire et en sans fil).
+- **ExpressKeys et Touch Ring** : 6 ou 8 ExpressKeys configurables (raccourcis, modificateurs maintenus fusionnes proprement avec le clavier et la souris physiques, clics souris, actions du pilote), apercu HUD au toucher capacitif, activation tactile optionnelle sans clic physique (avec delai anti-effleurement sur tablettes compatibles), Touch Ring 72 pas a 4 modes avec pilotage reel des 4 LEDs du ring et des 4 LEDs de coins (en USB filaire et en sans fil).
+- **Raccourcis barre de menus** : activation et desactivation rapides du Multi-Touch, des ExpressKeys tactiles (sans clic), de Ghost Pen et d'Apple Pencil (Sidecar) directement depuis l'icone de la barre de menus.
 - **Menu Radial** : menu circulaire flottant a 8 secteurs configurables autour du curseur.
 - **Multi-Touch** : rejet de paume automatique avec delai reglable, trackpad 1 doigt isotrope avec acceleration, tap-to-click et double-tap glisser, defilement 2 doigts avec inertie, tap 2 doigts clic droit, zoom par pincement natif macOS (`Magnify` ou replis molette/raccourci), rotation native 2 doigts, glisser 3 doigts ou balayages Mission Control / Expose / Bureaux, taps 3 et 4 doigts.
 - **Suivi batterie sans fil** : pourcentage en direct, etat de charge et alerte de batterie faible configurable.
