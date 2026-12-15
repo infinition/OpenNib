@@ -107,6 +107,12 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         touchItem.state = profile.touch.enabled ? .on : .off
         menu.addItem(touchItem)
 
+        // Ghost Pen overlay toggle
+        let ghostPenItem = NSMenuItem(title: l10n.t("menu.ghost_pen_enabled"), action: #selector(handleToggleGhostPen), keyEquivalent: "")
+        ghostPenItem.target = self
+        ghostPenItem.state = controller.currentConfig().ghostPen.enabled ? .on : .off
+        menu.addItem(ghostPenItem)
+
         // Accessibility warning if needed
         if !EventInjector.isAccessibilityTrusted(prompt: false) {
             let permItem = NSMenuItem(title: l10n.t("menu.permissions"), action: #selector(handleOpenAccessibility), keyEquivalent: "")
@@ -142,6 +148,10 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
 
     @objc private func handleToggleTouch() {
         controller.toggleTouchEnabled()
+    }
+
+    @objc private func handleToggleGhostPen() {
+        controller.toggleGhostPenEnabled()
     }
 
     @objc private func handleCycleRing() {

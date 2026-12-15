@@ -22,6 +22,14 @@ public enum ConnectionTransport: String, Sendable, Equatable {
     case wireless
 }
 
+public enum TiltCapabilityStatus: String, Sendable, Equatable {
+    case active
+    case waiting
+    case unavailableHardware
+    case unavailableSignal
+    case manualOverride
+}
+
 @MainActor
 public final class LiveTelemetry: ObservableObject {
     @Published public var isConnected: Bool = false
@@ -34,6 +42,7 @@ public final class LiveTelemetry: ObservableObject {
     // Pen state
     @Published public var penInProximity: Bool = false
     @Published public var toolKind: StylusToolKind = .pen
+    @Published public var toolID: UInt32 = 0x0823
     @Published public var toolSerial: UInt32 = 0
     @Published public var penNormalizedX: Double = 0.5
     @Published public var penNormalizedY: Double = 0.5
@@ -45,6 +54,11 @@ public final class LiveTelemetry: ObservableObject {
     @Published public var distance: Int = 0
     @Published public var lowerButtonPressed: Bool = false
     @Published public var upperButtonPressed: Bool = false
+
+    // Ghost Pen capability status
+    @Published public var ghostPenTiltStatus: TiltCapabilityStatus = .waiting
+    @Published public var ghostPenHoverDetected: Bool = false
+    @Published public var ghostPenUsingFixedAngleFallback: Bool = false
 
     // Pad & Ring state
     @Published public var expressKeysPressedMask: UInt8 = 0

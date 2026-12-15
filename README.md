@@ -49,6 +49,7 @@ Both direct USB and the 2.4 GHz USB Wireless Receiver (`056a:0084`) are supporte
 ### Features
 
 - **Stylus**: full hardware resolution, 2,048-level pressure with customizable curve (Soft, Normal, Firm, Custom gamma, threshold, clamp), X/Y tilt, hover distance, Art Pen barrel rotation, automatic eraser detection, 16-bit `TabletPointer` emission, adaptive low-latency smoothing, absolute pen mode and relative mouse mode.
+- **Ghost Pen Overlay (Optional)**: opt-in click-through virtual pen rendered at the cursor for tutorials, streams, and visual pen feedback, adapted from [Ghost Pen](https://github.com/iretional/ghost-pen). Supports 3 styles (Digital 3D, Sharp 3D, Flat 2D), real-time tilt with One-Euro smoothing, pressure ring, hover lift, ground shadow, eraser look, customizable colors, menu bar and ExpressKey toggle, zero idle overhead when disabled, and automatic fixed-angle fallback for tablets or styli without tilt support.
 - **Mapping**: multi-monitor target selection, Force Proportions aspect lock, interactive drag-and-resize active area editor, 180-degree left-handed rotation, and Precision Mode hold.
 - **Stylus buttons**: remappable lower and upper barrel switches with Hover Click support and real mouse deltas for 3D viewport navigation.
 - **ExpressKeys and Touch Ring**: 6 or 8 remappable ExpressKeys (shortcuts, held modifiers, clicks, driver actions), capacitive touch HUD preview, 72-tick Touch Ring with 4 switchable modes, physical Touch Ring LED and corner crop-mark LED brightness control (both wired USB and wireless).
@@ -62,6 +63,12 @@ Both direct USB and the 2.4 GHz USB Wireless Receiver (`056a:0084`) are supporte
 </div>
 
 <p align="center"><i>Stylus tracking modes, interactive active area editor with proportion lock preview, and live pressure curve.</i></p>
+
+<div align="center">
+<img src="docs/screenshots/ghost_pen.png" alt="OpenNib Ghost Pen virtual stylus overlay settings and live preview" width="900">
+</div>
+
+<p align="center"><i>Optional Ghost Pen virtual stylus overlay with live 3D preview, hardware tilt compatibility detection, and fixed-angle fallback.</i></p>
 
 ### Installation (macOS 14+)
 
@@ -103,8 +110,13 @@ To also package a distributable `.dmg` and `.zip` with SHA-256 checksums:
 
 - `Sources/OpenNibCore/HID`: real-time `IOHIDManager` loop handling wired USB (`0xFF0D`, `0xFF00`) and wireless dongle (`0xFF01`, `0x000D`, `0xFF00`) interfaces, plus pure Swift packet parsers (`PenParser`, `PadParser`, `TouchParser`).
 - `Sources/OpenNibCore/Engine`: coordinate mapping, pressure curves, Quartz `CGEvent` injection (`EventInjector`), multi-touch gesture recognizer (`GestureEngine`), and central orchestration (`DriverController`).
-- `Sources/OpenNibCore/UI`: SwiftUI Control Center, menu bar controller, floating HUDs, Radial Menu, live hardware visualizer, and AppKit pressure/tilt test pad.
+- `Sources/OpenNibCore/GhostPen`: optional native Swift/CoreGraphics port of [Ghost Pen](https://github.com/iretional/ghost-pen) (`GhostPenRenderer`, `GhostPenMotion`, `GhostPenOverlayManager`) with runtime tilt/hover capability detection.
+- `Sources/OpenNibCore/UI`: SwiftUI Control Center, menu bar controller, floating HUDs, Radial Menu, live hardware visualizer, Ghost Pen preview, and AppKit pressure/tilt test pad.
 - `locales/`: externalized `en.json` and `fr.json` translation tables.
+
+### Credits and Acknowledgments
+
+- **[Ghost Pen](https://github.com/iretional/ghost-pen)** by **Ireh Choi (`iretional`)**, licensed under the MIT License: the optional virtual on-screen stylus overlay (3D/2D pen silhouettes, oblique projection, shadow, pressure ring, and One-Euro tilt filter) is adapted natively in Swift and CoreGraphics with the author's permission. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full license notice.
 
 ### Legal and Trademark Notice
 
@@ -139,6 +151,7 @@ La connexion USB filaire et le dongle USB sans fil 2.4 GHz (`056a:0084`) sont pr
 ### Fonctionnalites
 
 - **Stylet** : resolution materielle complete, 2 048 niveaux de pression avec courbe personnalisable (Souple, Normal, Ferme, gamma, seuil, plafond), inclinaison X/Y, hauteur de survol, rotation Art Pen, detection automatique de la gomme, evenements `TabletPointer` 16 bits, lissage adaptatif faible latence, mode absolu (stylet) et mode relatif (souris).
+- **Overlay Ghost Pen (Optionnel)** : stylet virtuel non-intrusif affiche au curseur pour les tutoriels, streams ou le retour visuel, adapte de [Ghost Pen](https://github.com/iretional/ghost-pen). Trois styles (Digital 3D, Pointu 3D, Plat 2D), inclinaison temps reel avec filtre One-Euro, anneau de pression, elevation au survol, ombre portee, mode gomme, couleurs personnalisables, activation rapide depuis la barre de menus ou une ExpressKey, zero consommation au repos ou desactive, et repli automatique en angle fixe pour les tablettes ou stylets sans inclinaison.
 - **Mappage** : selection d'ecran multi-moniteur, verrouillage des proportions, editeur visuel de zone active (glisser-deposer et redimensionnement), mode gaucher 180 degres et Mode Precision.
 - **Boutons du stylet** : 2 boutons entierement remappables avec clic au survol et deltas souris reels pour la navigation 3D (orbite, pan, rayon de brosse dans 3DCoat).
 - **ExpressKeys et Touch Ring** : 6 ou 8 ExpressKeys configurables (raccourcis, modificateurs maintenus, clics souris, actions du pilote), apercu HUD au toucher capacitif, Touch Ring 72 pas a 4 modes avec pilotage reel des 4 LEDs du ring et des 4 LEDs de coins (en USB filaire et en sans fil).
@@ -182,6 +195,10 @@ Pour generer egalement le `.dmg`, le `.zip` et les sommes SHA-256 :
 ```bash
 ./scripts/build_app.sh --dmg
 ```
+
+### Credits et remerciements
+
+- **[Ghost Pen](https://github.com/iretional/ghost-pen)** par **Ireh Choi (`iretional`)**, sous licence MIT : l'overlay optionnel de stylet virtuel a l'ecran (silhouettes 3D/2D, projection oblique, ombre portee, anneau de pression et filtre d'inclinaison One-Euro) est adapte nativement en Swift et CoreGraphics avec l'autorisation de son auteur. Voir [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) pour la licence complete.
 
 ### Mention legale et marques deposees
 

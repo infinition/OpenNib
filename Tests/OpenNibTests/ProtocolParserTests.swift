@@ -414,5 +414,199 @@ final class ProtocolParserTests: XCTestCase {
         XCTAssertEqual(decoded.profiles[0].pen.trackingMode, .absolute)
         XCTAssertEqual(decoded.profiles[0].pad.cropLedBrightness, .low)
         XCTAssertEqual(decoded.profiles[0].pad.radialMenu.count, 8)
+        XCTAssertEqual(decoded.ghostPen.enabled, false)
+        XCTAssertEqual(decoded.ghostPen.autoFallbackWithoutTilt, true)
+    }
+
+    // MARK: - Ghost Pen Tests
+
+    func testGhostPenCapabilityTrackerFallbackForNonTiltTabletsAndStyli() {
+        var tracker = GhostPenCapabilityTracker()
+        var cfg = GhostPenSettings()
+        cfg.enabled = true
+        cfg.autoFallbackWithoutTilt = true
+
+        // 1. Standard Intuos Pro tablet + Grip Pen (0x0823): starts waiting, becomes active on first tilt sample
+        tracker.configureHardware(spec: .intuosProSmall)
+        tracker.observeProximityEnter(toolID: 0x0823, spec: .intuosProSmall)
+        XCTAssertEqual(tracker.tiltStatus(settings: cfg), .waiting)
+        XCTAssertFalse(tracker.shouldUseFixedAngle(settings: cfg))
+
+        tracker.observeSample(rawX: 1000, rawY: 1000, tiltXNormalized: 0.25, tiltYNormalized: -0.15, distance: 10, toolID: 0x0823, spec: .intuosProSmall)
+        XCTAssertEqual(tracker.tiltStatus(settings: cfg), .active)
+        XCTAssertFalse(tracker.shouldUseFixedAngle(settings: cfg))
+
+        // 2. Manual tilt overrides live tilt
+        cfg.manualTilt = true
+        XCTAssertEqual(tracker.tiltStatus(settings: cfg), .manualOverride)
+        XCTAssertTrue(tracker.shouldUseFixedAngle(settings: cfg))
+        cfg.manualTilt = false
+
+        // 3. Non-tilt Wacom tool (2D Mouse / Lens Cursor 0x0806) immediately falls back to fixed angle
+        tracker.observeProximityEnter(toolID: 0x0806, spec: .intuosProSmall)
+        XCTAssertEqual(tracker.tiltStatus(settings: cfg), .unavailableHardware)
+        XCTAssertTrue(tracker.shouldUseFixedAngle(settings: cfg))
+
+        // 4. Non-tilt tablet hardware (e.g. entry-level tablet without tilt sensor)
+        let nonTiltSpec = TabletSpec(
+            vendorID: 0x056a,
+            productID: 0x0374,
+            modelName: "Basic Non-Tilt Tablet",
+            xMax: 15200,
+            yMax: 9500,
+            pressureMax: 4095,
+            touchXMax: 0,
+            touchYMax: 0,
+            touchMaxContacts: 0,
+            expressKeyCount: 4,
+            hasTouchRing: false,
+            hasTouch: false,
+            supportsTilt: false,
+            supportsHoverDistance: false,
+            maxHoverDistance: 0,
+            tiltMaxDegrees: 0
+        )
+        tracker.configureHardware(spec: nonTiltSpec)
+        tracker.observeProximityEnter(toolID: 0x0823, spec: nonTiltSpec)
+        XCTAssertEqual(tracker.tiltStatus(settings: cfg), .unavailableHardware)
+        XCTAssertTrue(tracker.shouldUseFixedAngle(settings: cfg))
+        cfg.autoFallbackWithoutTilt = false
+        XCTAssertFalse(tracker.shouldUseFixedAngle(settings: cfg))
+        cfg.autoFallbackWithoutTilt = true
+
+        // 5. Unknown stylus reporting constant (0, 0) tilt across moving samples falls back, then recovers if tilt appears
+        tracker.configureHardware(spec: .intuosProSmall)
+        tracker.observeProximityEnter(toolID: 0x0842, spec: .intuosProSmall)
+        for i in 0..<(GhostPenCapabilityTracker.noTiltDetectionThreshold + 5) {
+            tracker.observeSample(rawX: 1000 + i * 20, rawY: 2000 + i * 10, tiltXNormalized: 0.0, tiltYNormalized: 0.0, distance: 12, toolID: 0x0842, spec: .intuosProSmall)
+        }
+        XCTAssertEqual(tracker.tiltStatus(settings: cfg), .unavailableSignal)
+        XCTAssertTrue(tracker.shouldUseFixedAngle(settings: cfg))
+
+        tracker.observeSample(rawX: 4000, rawY: 4000, tiltXNormalized: 0.30, tiltYNormalized: 0.10, distance: 8, toolID: 0x0842, spec: .intuosProSmall)
+        XCTAssertEqual(tracker.tiltStatus(settings: cfg), .active)
+        XCTAssertFalse(tracker.shouldUseFixedAngle(settings: cfg))
+        XCTAssertTrue(tracker.hoverVariationObserved)
+    }
+
+    func testGhostPenGeometryRendererAndMotionLifecycle() throws {
+        // Verify profiles & CGPath generation for all three styles
+        for style in GhostPenStyle.allCases {
+            let shape = GhostPenShape.shape(for: style)
+            XCTAssertEqual(shape.radiusProfile.count, GhostPenShape.slices + 1)
+            if !shape.isFlat {
+                XCTAssertEqual(shape.radiusProfile[0], 0.0, accuracy: 0.0001)
+                XCTAssertGreaterThan(shape.radiusProfile[GhostPenShape.slices], 0.01)
+            }
+
+            // Render into an offscreen RGBA bitmap and verify pixels were drawn
+            let width = 320
+            let height = 320
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            let cs = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: &pixels,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return XCTFail("Failed to create CGContext")
+            }
+
+            var settings = GhostPenSettings()
+            settings.style = style
+            settings.showShadow = true
+            settings.showPressureRing = true
+            GhostPenPainter.paint(
+                in: ctx,
+                cx: 160,
+                cy: 200,
+                tiltXDegrees: 25,
+                tiltYDegrees: -15,
+                pressure: 0.65,
+                lift: 8,
+                isEraser: style == .sharp,
+                settings: settings,
+                useFixedAngle: style == .flat,
+                scale: 0.7,
+                length: 210
+            )
+            let nonZeroAlphaCount = stride(from: 3, to: pixels.count, by: 4).reduce(0) { $0 + (pixels[$1] > 0 ? 1 : 0) }
+            XCTAssertGreaterThan(nonZeroAlphaCount, 200, "Expected visible rendered pixels for style \(style.rawValue)")
+        }
+
+        // Motion fade-in, hover lift disabled on non-hover hardware, and clean fade-out to zero
+        let motion = GhostPenMotion()
+        var settings = GhostPenSettings()
+        settings.enabled = true
+        settings.hoverLift = 20.0
+        settings.holdMs = 60.0
+
+        var input = GhostPenLiveInput()
+        input.inProximity = true
+        input.tiltXDegrees = 20.0
+        input.tiltYDegrees = -10.0
+        input.pressure = 0.0
+        input.hoverNormalized = 0.8
+        input.isTipDown = false
+        input.hardwareSupportsHover = false
+        input.lastSampleUptime = 10.0
+
+        XCTAssertTrue(motion.step(input: input, settings: settings, now: 10.016))
+        XCTAssertGreaterThan(motion.alpha, 0.3)
+        XCTAssertEqual(motion.lift, 0.0, accuracy: 0.001, "Hover lift must remain 0 when hardware does not support hover distance")
+
+        // Enable hover hardware -> lift increases smoothly
+        input.hardwareSupportsHover = true
+        XCTAssertTrue(motion.step(input: input, settings: settings, now: 10.032))
+        XCTAssertGreaterThan(motion.lift, 1.0)
+
+        // Pen leaves proximity -> fades completely to 0 after hold time
+        input.inProximity = false
+        var t = 10.20
+        for _ in 0..<120 {
+            _ = motion.step(input: input, settings: settings, now: t)
+            t += 0.016
+        }
+        XCTAssertEqual(motion.alpha, 0.0, accuracy: 0.0001)
+
+        // Settings JSON round-trip
+        settings.style = .sharp
+        settings.manualTilt = true
+        settings.manualTiltAngle = 55.0
+        let encoded = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(GhostPenSettings.self, from: encoded)
+        XCTAssertEqual(decoded, settings)
+    }
+
+    @MainActor
+    func testGhostPenToggleAndLocaleParity() throws {
+        let controller = DriverController()
+        let before = controller.currentConfig().ghostPen.enabled
+        controller.toggleGhostPenEnabled()
+        XCTAssertEqual(controller.currentConfig().ghostPen.enabled, !before)
+        controller.toggleGhostPenEnabled()
+        XCTAssertEqual(controller.currentConfig().ghostPen.enabled, before)
+
+        // Verify strict EN / FR key parity
+        let testFile = URL(fileURLWithPath: #filePath)
+        let repoRoot = testFile
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let enURL = repoRoot.appendingPathComponent("locales/en.json")
+        let frURL = repoRoot.appendingPathComponent("locales/fr.json")
+        let enDict = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: enURL))
+        let frDict = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: frURL))
+
+        let missingInFR = Set(enDict.keys).subtracting(frDict.keys)
+        let missingInEN = Set(frDict.keys).subtracting(enDict.keys)
+        XCTAssertTrue(missingInFR.isEmpty, "Keys missing in fr.json: \(missingInFR)")
+        XCTAssertTrue(missingInEN.isEmpty, "Keys missing in en.json: \(missingInEN)")
+        XCTAssertFalse(enDict.values.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }))
+        XCTAssertFalse(frDict.values.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }))
     }
 }

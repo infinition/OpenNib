@@ -60,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ctrl.telemetry.curvedPressure = 0.67
         ctrl.telemetry.tiltX = 0.28
         ctrl.telemetry.tiltY = -0.35
+        ctrl.telemetry.ghostPenTiltStatus = .active
+        ctrl.telemetry.ghostPenHoverDetected = true
         ctrl.telemetry.packetRateHz = 200
         ctrl.telemetry.expressKeysTouchedMask = 0x01
         ctrl.telemetry.ringTouching = true
@@ -72,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let captures: [(String, ControlTab)] = [
             ("overview.png", .overview),
             ("stylus.png", .pen),
+            ("ghost_pen.png", .ghostPen),
             ("keys_ring.png", .pad)
         ]
 

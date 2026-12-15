@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 public enum ControlTab: String, CaseIterable, Identifiable {
     case overview
     case pen
+    case ghostPen
     case pad
     case touch
     case profiles
@@ -15,6 +16,7 @@ public enum ControlTab: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "rectangle.3.group"
         case .pen: return "pencil.tip"
+        case .ghostPen: return "pencil.and.outline"
         case .pad: return "dial.medium"
         case .touch: return "hand.draw"
         case .profiles: return "square.stack.3d.up"
@@ -25,6 +27,7 @@ public enum ControlTab: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "tab.overview"
         case .pen: return "tab.pen"
+        case .ghostPen: return "tab.ghost_pen"
         case .pad: return "tab.pad"
         case .touch: return "tab.touch"
         case .profiles: return "tab.profiles"
@@ -41,6 +44,7 @@ public struct ControlCenterView: View {
     @State private var config: DriverConfig
     @State private var editingProfileID: UUID
     @State private var clearCanvasTrigger: Int = 0
+    @State private var previewGhostPenEraser: Bool = false
 
     public init(controller: DriverController, initialTab: ControlTab = .overview) {
         self.controller = controller
@@ -76,6 +80,7 @@ public struct ControlCenterView: View {
                         switch selectedTab {
                         case .overview: overviewTab
                         case .pen: penTab
+                        case .ghostPen: ghostPenTab
                         case .pad: padTab
                         case .touch: touchTab
                         case .profiles: profilesTab
@@ -449,6 +454,308 @@ public struct ControlCenterView: View {
                 .padding(8)
             }
         }
+    }
+
+    // MARK: - Tab 2b: Ghost Pen (Virtual On-Screen Stylus)
+
+    private var ghostPenTab: some View {
+        let gp = config.ghostPen
+        let spec = telemetry.connectedSpec
+        let tiltBadgeColor: Color = {
+            switch telemetry.ghostPenTiltStatus {
+            case .active: return .green
+            case .waiting: return .secondary
+            case .manualOverride: return .accentColor
+            case .unavailableHardware, .unavailableSignal: return .orange
+            }
+        }()
+        let tiltStatusText: String = {
+            switch telemetry.ghostPenTiltStatus {
+            case .active: return l10n.t("ghostpen.compat.tilt_active")
+            case .waiting: return l10n.t("ghostpen.compat.tilt_waiting")
+            case .manualOverride: return l10n.t("ghostpen.compat.tilt_manual")
+            case .unavailableHardware: return l10n.t("ghostpen.compat.tilt_no_hw")
+            case .unavailableSignal: return l10n.t("ghostpen.compat.tilt_no_signal")
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 16) {
+            GroupBox(l10n.t("ghostpen.header_section")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle(isOn: ghostPenBinding(\.enabled)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(l10n.t("ghostpen.enable"))
+                                .font(.headline)
+                            Text(l10n.t("ghostpen.enable_desc"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Text(l10n.t("ghostpen.shortcut_hint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+            }
+
+            // Preview + Hardware Compatibility (adaptive horizontal/vertical layout)
+            GroupBox(l10n.t("ghostpen.preview_section")) {
+                HStack(alignment: .top, spacing: 16) {
+                    ghostPenPreviewColumn(gp: gp)
+                        .frame(minWidth: 230, idealWidth: 270, maxWidth: 310)
+                    ghostPenCompatibilityColumn(gp: gp, spec: spec, tiltStatusText: tiltStatusText, tiltBadgeColor: tiltBadgeColor)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+            }
+
+            GroupBox(l10n.t("ghostpen.appearance_section")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker(l10n.t("ghostpen.style"), selection: ghostPenBinding(\.style)) {
+                        Text(l10n.t("ghostpen.style.digital")).tag(GhostPenStyle.digital)
+                        Text(l10n.t("ghostpen.style.sharp")).tag(GhostPenStyle.sharp)
+                        Text(l10n.t("ghostpen.style.flat")).tag(GhostPenStyle.flat)
+                    }
+                    .pickerStyle(.segmented)
+
+                    sliderRow(
+                        title: l10n.t("ghostpen.opacity"),
+                        value: ghostPenBinding(\.opacity),
+                        range: 0.05...1.0,
+                        valueText: "\(Int((gp.opacity * 100.0).rounded()))%"
+                    )
+
+                    sliderRow(
+                        title: l10n.t("ghostpen.scale"),
+                        value: ghostPenBinding(\.scale),
+                        range: 0.5...3.0,
+                        valueText: "\(l10n.formatDecimal(gp.scale, decimals: 1))x"
+                    )
+
+                    Toggle(l10n.t("ghostpen.manual_tilt"), isOn: ghostPenBinding(\.manualTilt))
+
+                    if gp.manualTilt {
+                        sliderRow(
+                            title: l10n.t("ghostpen.manual_tilt_angle"),
+                            value: ghostPenBinding(\.manualTiltAngle),
+                            range: 0.0...360.0,
+                            valueText: "\(Int(gp.manualTiltAngle.rounded()))°"
+                        )
+                    } else {
+                        sliderRow(
+                            title: l10n.t("ghostpen.camera_elevation"),
+                            value: ghostPenBinding(\.cameraElevation),
+                            range: 20.0...90.0,
+                            valueText: "\(Int(gp.cameraElevation.rounded()))°"
+                        )
+                    }
+
+                    Divider()
+
+                    HStack(spacing: 20) {
+                        ColorPicker(
+                            l10n.t("ghostpen.fill_color"),
+                            selection: Binding(
+                                get: {
+                                    GhostPenColorBridge.color(
+                                        hex: gp.fillHex,
+                                        opacity: gp.fillOpacity,
+                                        fallback: GhostPenSettings.defaultFillHex
+                                    )
+                                },
+                                set: { newColor in
+                                    let parts = GhostPenColorBridge.decompose(newColor, fallbackHex: GhostPenSettings.defaultFillHex)
+                                    mutateConfig {
+                                        $0.ghostPen.fillHex = parts.hex
+                                        $0.ghostPen.fillOpacity = parts.opacity
+                                    }
+                                }
+                            ),
+                            supportsOpacity: true
+                        )
+
+                        ColorPicker(
+                            l10n.t("ghostpen.stroke_color"),
+                            selection: Binding(
+                                get: {
+                                    GhostPenColorBridge.color(
+                                        hex: gp.strokeHex,
+                                        opacity: gp.strokeOpacity,
+                                        fallback: GhostPenSettings.defaultStrokeHex
+                                    )
+                                },
+                                set: { newColor in
+                                    let parts = GhostPenColorBridge.decompose(newColor, fallbackHex: GhostPenSettings.defaultStrokeHex)
+                                    mutateConfig {
+                                        $0.ghostPen.strokeHex = parts.hex
+                                        $0.ghostPen.strokeOpacity = parts.opacity
+                                    }
+                                }
+                            ),
+                            supportsOpacity: true
+                        )
+                        Spacer()
+                    }
+
+                    Divider()
+
+                    Toggle(l10n.t("ghostpen.always_show"), isOn: ghostPenBinding(\.alwaysShow))
+                    Toggle(l10n.t("ghostpen.show_shadow"), isOn: ghostPenBinding(\.showShadow))
+                    Toggle(l10n.t("ghostpen.show_pressure_ring"), isOn: ghostPenBinding(\.showPressureRing))
+                    HStack(spacing: 20) {
+                        Toggle(l10n.t("ghostpen.flip_x"), isOn: ghostPenBinding(\.flipTiltX))
+                        Toggle(l10n.t("ghostpen.flip_y"), isOn: ghostPenBinding(\.flipTiltY))
+                        Spacer()
+                    }
+                }
+                .padding(8)
+            }
+
+            GroupBox(l10n.t("ghostpen.motion_section")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    sliderRow(
+                        title: l10n.t("ghostpen.smoothness"),
+                        value: ghostPenBinding(\.smoothness),
+                        range: 0.0...1.0,
+                        valueText: l10n.formatDecimal(gp.smoothness, decimals: 2)
+                    )
+
+                    sliderRow(
+                        title: l10n.t("ghostpen.hover_lift"),
+                        value: ghostPenBinding(\.hoverLift),
+                        range: 0.0...40.0,
+                        valueText: "\(Int(gp.hoverLift.rounded())) pt"
+                    )
+                    .disabled(!spec.supportsHoverDistance)
+                    .opacity(spec.supportsHoverDistance ? 1.0 : 0.5)
+
+                    sliderRow(
+                        title: l10n.t("ghostpen.hold_ms"),
+                        value: ghostPenBinding(\.holdMs),
+                        range: 50.0...500.0,
+                        valueText: "\(Int(gp.holdMs.rounded())) ms"
+                    )
+
+                    sliderRow(
+                        title: l10n.t("ghostpen.prediction_ms"),
+                        value: ghostPenBinding(\.predictionMs),
+                        range: 0.0...10.0,
+                        valueText: "\(l10n.formatDecimal(gp.predictionMs, decimals: 1)) ms"
+                    )
+
+                    HStack {
+                        Spacer()
+                        Button(l10n.t("ghostpen.reset_defaults")) {
+                            let wasEnabled = config.ghostPen.enabled
+                            mutateConfig {
+                                var reset = GhostPenSettings()
+                                reset.enabled = wasEnabled
+                                $0.ghostPen = reset
+                            }
+                        }
+                    }
+                }
+                .padding(8)
+            }
+
+            GroupBox(l10n.t("ghostpen.credits_section")) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(l10n.t("ghostpen.credits_text"))
+                            .font(.callout)
+                        if let url = URL(string: "https://github.com/iretional/ghost-pen") {
+                            Link("github.com/iretional/ghost-pen", destination: url)
+                                .font(.caption)
+                        }
+                    }
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+            }
+        }
+    }
+
+    private func ghostPenPreviewColumn(gp: GhostPenSettings) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            GhostPenPreviewView(
+                settings: gp,
+                telemetry: telemetry,
+                isLeftHanded: editingProfile.pen.leftHanded,
+                previewEraser: previewGhostPenEraser
+            )
+            .frame(height: 210)
+
+            Toggle(l10n.t("ghostpen.preview_eraser"), isOn: $previewGhostPenEraser)
+                .font(.caption)
+                .disabled(telemetry.penInProximity)
+        }
+    }
+
+    private func ghostPenCompatibilityColumn(
+        gp: GhostPenSettings,
+        spec: TabletSpec,
+        tiltStatusText: String,
+        tiltBadgeColor: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(l10n.t("ghostpen.compat.title"))
+                .font(.subheadline.weight(.semibold))
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(tiltBadgeColor)
+                    .frame(width: 8, height: 8)
+                Text(l10n.t("ghostpen.compat.tilt_label"))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(tiltStatusText)
+                    .multilineTextAlignment(.trailing)
+            }
+            .font(.caption)
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(spec.supportsHoverDistance ? Color.green : Color.orange)
+                    .frame(width: 8, height: 8)
+                Text(l10n.t("ghostpen.compat.hover_label"))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(l10n.t(spec.supportsHoverDistance ? "ghostpen.compat.supported" : "ghostpen.compat.unsupported"))
+            }
+            .font(.caption)
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 8, height: 8)
+                Text(l10n.t("ghostpen.compat.pressure_label"))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(l10n.formatInteger(spec.pressureMax + 1))
+                    .monospacedDigit()
+            }
+            .font(.caption)
+
+            Divider()
+
+            Toggle(l10n.t("ghostpen.auto_fallback"), isOn: ghostPenBinding(\.autoFallbackWithoutTilt))
+                .font(.caption)
+            Text(l10n.t("ghostpen.auto_fallback_desc"))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func ghostPenBinding<T>(_ keyPath: WritableKeyPath<GhostPenSettings, T>) -> Binding<T> {
+        Binding(
+            get: { config.ghostPen[keyPath: keyPath] },
+            set: { newVal in
+                mutateConfig { $0.ghostPen[keyPath: keyPath] = newVal }
+            }
+        )
     }
 
     // MARK: - Tab 3: ExpressKeys & Touch Ring

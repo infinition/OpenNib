@@ -39,6 +39,7 @@ public enum MouseButtonAction: String, Codable, CaseIterable, Sendable, Hashable
 
 public enum DriverSpecialAction: String, Codable, CaseIterable, Sendable, Hashable {
     case toggleTouch
+    case toggleGhostPen
     case precisionMode
     case displayToggle
     case showHUD
@@ -92,6 +93,7 @@ public enum DriverAction: Codable, Sendable, Equatable, Hashable {
         case .special(let sp):
             switch sp {
             case .toggleTouch: return l10n.t("action.toggle_touch")
+            case .toggleGhostPen: return l10n.t("action.toggle_ghost_pen")
             case .precisionMode: return l10n.t("action.precision_mode")
             case .displayToggle: return l10n.t("action.display_toggle")
             case .showHUD: return l10n.t("action.show_hud")

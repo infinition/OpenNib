@@ -312,12 +312,77 @@ public struct AppProfile: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public enum GhostPenStyle: String, Codable, CaseIterable, Sendable {
+    case digital
+    case sharp
+    case flat
+}
+
+/// Configuration for the optional Ghost Pen on-screen virtual stylus overlay.
+/// Adapted from Ghost Pen by Ireh Choi (https://github.com/iretional/ghost-pen), MIT License.
+public struct GhostPenSettings: Codable, Sendable, Equatable {
+    public static let defaultFillHex = "#2D3036"
+    public static let defaultStrokeHex = "#F5F5F5"
+    public static let defaultFillOpacity = 1.0
+    public static let defaultStrokeOpacity = 0.86
+
+    public var enabled: Bool = false
+    public var style: GhostPenStyle = .digital
+    public var opacity: Double = 0.93
+    public var scale: Double = 1.2
+    public var cameraElevation: Double = 80.0       // degrees (20...90)
+    public var smoothness: Double = 0.80            // 0...1 (One-Euro tilt smoothing)
+    public var hoverLift: Double = 10.0             // points above cursor while hovering (0...40)
+    public var holdMs: Double = 60.0                // ms to hold after proximity loss (50...500)
+    public var predictionMs: Double = 3.0           // cursor lead time in ms (0...10)
+    public var alwaysShow: Bool = false
+    public var showShadow: Bool = true
+    public var showPressureRing: Bool = true
+    public var flipTiltX: Bool = false
+    public var flipTiltY: Bool = false
+    public var manualTilt: Bool = false
+    public var manualTiltAngle: Double = 65.0       // degrees (0...360)
+    public var autoFallbackWithoutTilt: Bool = true // automatically use manualTiltAngle when hardware/stylus lacks tilt
+    public var fillHex: String = GhostPenSettings.defaultFillHex
+    public var fillOpacity: Double = GhostPenSettings.defaultFillOpacity
+    public var strokeHex: String = GhostPenSettings.defaultStrokeHex
+    public var strokeOpacity: Double = GhostPenSettings.defaultStrokeOpacity
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        style = try c.decodeIfPresent(GhostPenStyle.self, forKey: .style) ?? .digital
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.93
+        scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? 1.2
+        cameraElevation = try c.decodeIfPresent(Double.self, forKey: .cameraElevation) ?? 80.0
+        smoothness = try c.decodeIfPresent(Double.self, forKey: .smoothness) ?? 0.80
+        hoverLift = try c.decodeIfPresent(Double.self, forKey: .hoverLift) ?? 10.0
+        holdMs = try c.decodeIfPresent(Double.self, forKey: .holdMs) ?? 60.0
+        predictionMs = try c.decodeIfPresent(Double.self, forKey: .predictionMs) ?? 3.0
+        alwaysShow = try c.decodeIfPresent(Bool.self, forKey: .alwaysShow) ?? false
+        showShadow = try c.decodeIfPresent(Bool.self, forKey: .showShadow) ?? true
+        showPressureRing = try c.decodeIfPresent(Bool.self, forKey: .showPressureRing) ?? true
+        flipTiltX = try c.decodeIfPresent(Bool.self, forKey: .flipTiltX) ?? false
+        flipTiltY = try c.decodeIfPresent(Bool.self, forKey: .flipTiltY) ?? false
+        manualTilt = try c.decodeIfPresent(Bool.self, forKey: .manualTilt) ?? false
+        manualTiltAngle = try c.decodeIfPresent(Double.self, forKey: .manualTiltAngle) ?? 65.0
+        autoFallbackWithoutTilt = try c.decodeIfPresent(Bool.self, forKey: .autoFallbackWithoutTilt) ?? true
+        fillHex = try c.decodeIfPresent(String.self, forKey: .fillHex) ?? Self.defaultFillHex
+        fillOpacity = try c.decodeIfPresent(Double.self, forKey: .fillOpacity) ?? Self.defaultFillOpacity
+        strokeHex = try c.decodeIfPresent(String.self, forKey: .strokeHex) ?? Self.defaultStrokeHex
+        strokeOpacity = try c.decodeIfPresent(Double.self, forKey: .strokeOpacity) ?? Self.defaultStrokeOpacity
+    }
+}
+
 public struct DriverConfig: Codable, Sendable, Equatable {
     public var language: AppLanguage = .system
     public var autoSwitchProfiles: Bool = true
     public var launchAtLogin: Bool = false
     public var lowBatteryAlertEnabled: Bool = true
     public var lowBatteryThresholdPercent: Int = 15
+    public var ghostPen: GhostPenSettings = GhostPenSettings()
     public var profiles: [AppProfile]
 
     public init(
@@ -326,6 +391,7 @@ public struct DriverConfig: Codable, Sendable, Equatable {
         launchAtLogin: Bool = false,
         lowBatteryAlertEnabled: Bool = true,
         lowBatteryThresholdPercent: Int = 15,
+        ghostPen: GhostPenSettings = GhostPenSettings(),
         profiles: [AppProfile] = DriverConfig.builtInProfiles()
     ) {
         self.language = language
@@ -333,6 +399,7 @@ public struct DriverConfig: Codable, Sendable, Equatable {
         self.launchAtLogin = launchAtLogin
         self.lowBatteryAlertEnabled = lowBatteryAlertEnabled
         self.lowBatteryThresholdPercent = lowBatteryThresholdPercent
+        self.ghostPen = ghostPen
         self.profiles = profiles
     }
 
@@ -343,6 +410,7 @@ public struct DriverConfig: Codable, Sendable, Equatable {
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         lowBatteryAlertEnabled = try c.decodeIfPresent(Bool.self, forKey: .lowBatteryAlertEnabled) ?? true
         lowBatteryThresholdPercent = try c.decodeIfPresent(Int.self, forKey: .lowBatteryThresholdPercent) ?? 15
+        ghostPen = try c.decodeIfPresent(GhostPenSettings.self, forKey: .ghostPen) ?? GhostPenSettings()
         profiles = try c.decodeIfPresent([AppProfile].self, forKey: .profiles) ?? DriverConfig.builtInProfiles()
     }
 

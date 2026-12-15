@@ -123,6 +123,7 @@ public struct ActionPickerPopover: View {
             case .driver:
                 Picker("", selection: $specialAct) {
                     Text(l10n.t("action.toggle_touch")).tag(DriverSpecialAction.toggleTouch)
+                    Text(l10n.t("action.toggle_ghost_pen")).tag(DriverSpecialAction.toggleGhostPen)
                     Text(l10n.t("action.precision_mode")).tag(DriverSpecialAction.precisionMode)
                     Text(l10n.t("action.display_toggle")).tag(DriverSpecialAction.displayToggle)
                     Text(l10n.t("action.show_hud")).tag(DriverSpecialAction.showHUD)

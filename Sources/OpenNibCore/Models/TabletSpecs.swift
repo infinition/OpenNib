@@ -13,6 +13,46 @@ public struct TabletSpec: Sendable, Equatable {
     public let expressKeyCount: Int
     public let hasTouchRing: Bool
     public let hasTouch: Bool
+    public let supportsTilt: Bool
+    public let supportsHoverDistance: Bool
+    public let maxHoverDistance: Int
+    public let tiltMaxDegrees: Double
+
+    public init(
+        vendorID: Int,
+        productID: Int,
+        modelName: String,
+        xMax: Int,
+        yMax: Int,
+        pressureMax: Int,
+        touchXMax: Int,
+        touchYMax: Int,
+        touchMaxContacts: Int,
+        expressKeyCount: Int,
+        hasTouchRing: Bool,
+        hasTouch: Bool,
+        supportsTilt: Bool = true,
+        supportsHoverDistance: Bool = true,
+        maxHoverDistance: Int = 63,
+        tiltMaxDegrees: Double = 60.0
+    ) {
+        self.vendorID = vendorID
+        self.productID = productID
+        self.modelName = modelName
+        self.xMax = xMax
+        self.yMax = yMax
+        self.pressureMax = pressureMax
+        self.touchXMax = touchXMax
+        self.touchYMax = touchYMax
+        self.touchMaxContacts = touchMaxContacts
+        self.expressKeyCount = expressKeyCount
+        self.hasTouchRing = hasTouchRing
+        self.hasTouch = hasTouch
+        self.supportsTilt = supportsTilt
+        self.supportsHoverDistance = supportsHoverDistance
+        self.maxHoverDistance = maxHoverDistance
+        self.tiltMaxDegrees = tiltMaxDegrees
+    }
 
     public static let wacomVendorID: Int = 0x056a
     public static let wirelessReceiverPID: Int = 0x0084
@@ -165,6 +205,18 @@ public enum StylusToolKind: String, Sendable, Equatable {
                 return .eraser
             }
             return .pen
+        }
+    }
+
+    /// Returns whether a Wacom tool ID is known to report tilt telemetry.
+    /// Mouse, 4D Mouse, and Lens Cursor pucks do not report tilt.
+    public static func toolSupportsTilt(_ toolID: UInt32) -> Bool {
+        let baseID = toolID & 0x0FFF
+        switch baseID {
+        case 0x0006, 0x0007, 0x0017, 0x0094, 0x0096, 0x0097, 0x0806, 0x0807, 0x0894, 0x0896:
+            return false
+        default:
+            return true
         }
     }
 }
