@@ -49,7 +49,7 @@ Both direct USB and the 2.4 GHz USB Wireless Receiver (`056a:0084`) are supporte
 ### Features
 
 - **Stylus**: full hardware resolution, 2,048-level pressure with customizable curve (Soft, Normal, Firm, Custom gamma, threshold, clamp), X/Y tilt, hover distance, Art Pen barrel rotation, automatic eraser detection, 16-bit `TabletPointer` emission, adaptive low-latency smoothing, absolute pen mode and relative mouse mode.
-- **Ghost Pen Overlay (Optional)**: opt-in click-through virtual pen rendered at the cursor for tutorials, streams, and visual pen feedback, adapted from [Ghost Pen](https://github.com/iretional/ghost-pen). Supports 3 styles (Digital 3D, Sharp 3D, Flat 2D), real-time tilt with One-Euro smoothing, adjustable tilt sensitivity and hover tilt tolerance, pressure ring, hover lift, ground shadow, eraser look, customizable colors, menu bar and ExpressKey toggle, zero idle overhead when disabled, and automatic fixed-angle fallback for tablets or styli without tilt support.
+- **Ghost Pen Overlay (Optional)**: opt-in click-through virtual pen rendered at the cursor for tutorials, streams, and visual pen feedback, adapted from [Ghost Pen](https://github.com/iretional/ghost-pen). Supports 7 styles (Digital 3D, Sharp 3D, Flat 2D, and Apple Pencil 1st gen, 2nd gen, USB-C, and Pro), real-time tilt with One-Euro smoothing, adjustable tilt sensitivity and hover tilt tolerance, pressure ring (automatically omitted for Apple Pencil USB-C), hover lift, ground shadow, eraser look, optional read-only Apple Pencil (Sidecar) and system tablet tracking, customizable colors, menu bar and ExpressKey toggle, zero idle overhead when disabled, and automatic fixed-angle fallback for tablets or styli without tilt support.
 - **Mapping**: multi-monitor target selection, Force Proportions aspect lock, interactive drag-and-resize active area editor, 180-degree left-handed rotation, and Precision Mode hold.
 - **Stylus buttons**: remappable lower and upper barrel switches with Hover Click support and real mouse deltas for 3D viewport navigation.
 - **ExpressKeys and Touch Ring**: 6 or 8 remappable ExpressKeys (shortcuts, held modifiers, clicks, driver actions), capacitive touch HUD preview, optional capacitive touch-to-press activation with anti-brush delay on compatible tablets, 72-tick Touch Ring with 4 switchable modes, physical Touch Ring LED and corner crop-mark LED brightness control (both wired USB and wireless).
@@ -120,9 +120,9 @@ To also package a distributable `.dmg` and `.zip` with SHA-256 checksums:
 
 ### Legal and Trademark Notice
 
-OpenNib is an independent, clean-room open-source project licensed under the [MIT License](LICENSE). It is not affiliated with, endorsed by, or sponsored by Wacom Co., Ltd.
+OpenNib is an independent, clean-room open-source project licensed under the [MIT License](LICENSE). It is not affiliated with, endorsed by, or sponsored by Wacom Co., Ltd. or Apple Inc.
 
-Wacom, Intuos, and Intuos Pro are registered trademarks of Wacom Co., Ltd. No proprietary drivers, firmware, libraries, or copyrighted assets from Wacom are included in this repository. Hardware report parsing is implemented from scratch based on public USB HID descriptors and the open-source Linux kernel HID tablet documentation.
+Wacom, Intuos, and Intuos Pro are registered trademarks of Wacom Co., Ltd. Apple, macOS, iPad, Sidecar, and Apple Pencil are trademarks of Apple Inc. No proprietary drivers, firmware, libraries, or copyrighted assets from Wacom or Apple are included in this repository. Hardware report parsing is implemented from scratch based on public USB HID descriptors and the open-source Linux kernel HID tablet documentation.
 
 ---
 
@@ -151,7 +151,7 @@ La connexion USB filaire et le dongle USB sans fil 2.4 GHz (`056a:0084`) sont pr
 ### Fonctionnalites
 
 - **Stylet** : resolution materielle complete, 2 048 niveaux de pression avec courbe personnalisable (Souple, Normal, Ferme, gamma, seuil, plafond), inclinaison X/Y, hauteur de survol, rotation Art Pen, detection automatique de la gomme, evenements `TabletPointer` 16 bits, lissage adaptatif faible latence, mode absolu (stylet) et mode relatif (souris).
-- **Overlay Ghost Pen (Optionnel)** : stylet virtuel non-intrusif affiche au curseur pour les tutoriels, streams ou le retour visuel, adapte de [Ghost Pen](https://github.com/iretional/ghost-pen). Trois styles (Digital 3D, Pointu 3D, Plat 2D), inclinaison temps reel avec filtre One-Euro, sensibilite et tolerance d'inclinaison en survol reglables, anneau de pression, elevation au survol, ombre portee, mode gomme, couleurs personnalisables, activation rapide depuis la barre de menus ou une ExpressKey, zero consommation au repos ou desactive, et repli automatique en angle fixe pour les tablettes ou stylets sans inclinaison.
+- **Overlay Ghost Pen (Optionnel)** : stylet virtuel non-intrusif affiche au curseur pour les tutoriels, streams ou le retour visuel, adapte de [Ghost Pen](https://github.com/iretional/ghost-pen). Sept styles (Digital 3D, Pointu 3D, Plat 2D, ainsi que Apple Pencil 1re gen, 2e gen, USB-C et Pro), inclinaison temps reel avec filtre One-Euro, sensibilite et tolerance d'inclinaison en survol reglables, anneau de pression (masque automatiquement sur Apple Pencil USB-C), elevation au survol, ombre portee, mode gomme, suivi passif optionnel d'Apple Pencil via Sidecar et des tablettes systeme, couleurs personnalisables, activation rapide depuis la barre de menus ou une ExpressKey, zero consommation au repos ou desactive, et repli automatique en angle fixe pour les tablettes ou stylets sans inclinaison.
 - **Mappage** : selection d'ecran multi-moniteur, verrouillage des proportions, editeur visuel de zone active (glisser-deposer et redimensionnement), mode gaucher 180 degres et Mode Precision.
 - **Boutons du stylet** : 2 boutons entierement remappables avec clic au survol et deltas souris reels pour la navigation 3D (orbite, pan, rayon de brosse dans 3DCoat).
 - **ExpressKeys et Touch Ring** : 6 ou 8 ExpressKeys configurables (raccourcis, modificateurs maintenus, clics souris, actions du pilote), apercu HUD au toucher capacitif, activation tactile optionnelle sans clic physique (avec delai anti-effleurement sur tablettes compatibles), Touch Ring 72 pas a 4 modes avec pilotage reel des 4 LEDs du ring et des 4 LEDs de coins (en USB filaire et en sans fil).
@@ -202,6 +202,6 @@ Pour generer egalement le `.dmg`, le `.zip` et les sommes SHA-256 :
 
 ### Mention legale et marques deposees
 
-OpenNib est un projet open source independant distribue sous [licence MIT](LICENSE). Il n'est ni affilie, ni approuve, ni sponsorise par Wacom Co., Ltd.
+OpenNib est un projet open source independant distribue sous [licence MIT](LICENSE). Il n'est ni affilie, ni approuve, ni sponsorise par Wacom Co., Ltd. ni par Apple Inc.
 
-Wacom, Intuos et Intuos Pro sont des marques deposees de Wacom Co., Ltd. Aucun pilote proprietaire, firmware, bibliotheque ou ressource sous droits d'auteur de Wacom n'est inclus dans ce depot. Le decodage des rapports materiels a ete reecrit de zero a partir des descripteurs USB HID publics et de la documentation ouverte du pilote noyau Linux.
+Wacom, Intuos et Intuos Pro sont des marques deposees de Wacom Co., Ltd. Apple, macOS, iPad, Sidecar et Apple Pencil sont des marques deposees d'Apple Inc. Aucun pilote proprietaire, firmware, bibliotheque ou ressource sous droits d'auteur de Wacom ou d'Apple n'est inclus dans ce depot. Le decodage des rapports materiels a ete reecrit de zero a partir des descripteurs USB HID publics et de la documentation ouverte du pilote noyau Linux.

@@ -25,11 +25,19 @@ public final class EventInjector: @unchecked Sendable {
     private static let kHIDGestureRotate: Int64 = 5
     private static let kHIDGestureMagnify: Int64 = 8
 
+    /// Tag stamped into CGEvent.eventSourceUserData so read-only system tablet observers
+    /// (e.g. Sidecar / Apple Pencil) ignore OpenNib's own synthetic Wacom events.
+    public static let openNibEventSourceUserData: Int64 = 0x4F4E4942
+
     private let source: CGEventSource?
     private let lock = NSLock()
 
-    // Track held synthetic modifiers from ExpressKeys / Pen buttons so stylus strokes carry them cleanly
+    // Track held synthetic modifiers from ExpressKeys / Pen buttons so both stylus strokes
+    // AND physical keyboard / mouse input honor held modifiers (e.g. Hold: Shift + typing).
     private var heldSyntheticModifiers: KeyModifierMask = []
+    private var modifierTapPort: CFMachPort?
+    private var modifierTapRunLoop: CFRunLoop?
+    private var modifierTapThread: Thread?
     private var lastMousePosition: CGPoint = .zero
     private var hasLastMousePosition: Bool = false
 
@@ -79,6 +87,8 @@ public final class EventInjector: @unchecked Sendable {
         let combined = heldSyntheticModifiers
         lock.unlock()
 
+        updateModifierTapActiveState(shouldBeActive: !combined.isEmpty)
+
         let singleMods: [KeyModifierMask] = [.shift, .option, .control, .command]
         for mod in singleMods where mask.contains(mod) {
             if let vk = KeyCodeCatalog.modifierKeyCode(for: mod),
@@ -92,6 +102,7 @@ public final class EventInjector: @unchecked Sendable {
                     flags.formUnion(combined.cgEventFlags)
                 }
                 ev.flags = flags
+                ev.setIntegerValueField(.eventSourceUserData, value: Self.openNibEventSourceUserData)
                 ev.post(tap: .cghidEventTap)
             }
         }
@@ -103,7 +114,139 @@ public final class EventInjector: @unchecked Sendable {
         lock.unlock()
         if !current.isEmpty {
             setSyntheticModifier(current, pressed: false)
+        } else {
+            updateModifierTapActiveState(shouldBeActive: false)
         }
+    }
+
+    public func shutdown() {
+        releaseAllSyntheticModifiers()
+        lock.lock()
+        let port = modifierTapPort
+        let rl = modifierTapRunLoop
+        modifierTapPort = nil
+        modifierTapRunLoop = nil
+        modifierTapThread = nil
+        lock.unlock()
+
+        if let port {
+            CGEvent.tapEnable(tap: port, enable: false)
+            CFMachPortInvalidate(port)
+        }
+        if let rl {
+            CFRunLoopStop(rl)
+        }
+    }
+
+    /// Lazily starts a lightweight CGEventTap enabled ONLY while a synthetic modifier (Shift/Opt/Cmd/Ctrl)
+    /// is actively held via ExpressKey or stylus button, merging the modifier flags into physical keyboard
+    /// and mouse events so e.g. Hold Shift + physical keyboard produces uppercase letters.
+    private func updateModifierTapActiveState(shouldBeActive: Bool) {
+        lock.lock()
+        if let port = modifierTapPort {
+            lock.unlock()
+            CGEvent.tapEnable(tap: port, enable: shouldBeActive)
+            return
+        }
+        guard shouldBeActive, modifierTapThread == nil else {
+            lock.unlock()
+            return
+        }
+
+        let thread = Thread { [weak self] in
+            self?.runModifierTapLoop()
+        }
+        thread.name = "com.infinition.OpenNib.ModifierTap"
+        thread.qualityOfService = .userInteractive
+        modifierTapThread = thread
+        lock.unlock()
+        thread.start()
+    }
+
+    private func runModifierTapLoop() {
+        let mask: CGEventMask =
+            (1 << CGEventType.keyDown.rawValue) |
+            (1 << CGEventType.keyUp.rawValue) |
+            (1 << CGEventType.flagsChanged.rawValue) |
+            (1 << CGEventType.leftMouseDown.rawValue) |
+            (1 << CGEventType.leftMouseUp.rawValue) |
+            (1 << CGEventType.leftMouseDragged.rawValue) |
+            (1 << CGEventType.rightMouseDown.rawValue) |
+            (1 << CGEventType.rightMouseUp.rawValue) |
+            (1 << CGEventType.rightMouseDragged.rawValue) |
+            (1 << CGEventType.otherMouseDown.rawValue) |
+            (1 << CGEventType.otherMouseUp.rawValue) |
+            (1 << CGEventType.otherMouseDragged.rawValue) |
+            (1 << CGEventType.scrollWheel.rawValue)
+
+        let userInfo = Unmanaged.passUnretained(self).toOpaque()
+        let callback: CGEventTapCallBack = { _, type, event, refcon in
+            guard let refcon else { return Unmanaged.passUnretained(event) }
+            let me = Unmanaged<EventInjector>.fromOpaque(refcon).takeUnretainedValue()
+            return me.handleModifierTapEvent(type: type, event: event)
+        }
+        guard let port = CGEvent.tapCreate(
+            tap: .cghidEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: callback,
+            userInfo: userInfo
+        ) ?? CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: callback,
+            userInfo: userInfo
+        ) else {
+            lock.lock()
+            modifierTapThread = nil
+            lock.unlock()
+            return
+        }
+
+        let rl = CFRunLoopGetCurrent()
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
+        CFRunLoopAddSource(rl, source, .commonModes)
+
+        lock.lock()
+        modifierTapPort = port
+        modifierTapRunLoop = rl
+        let activeNow = !heldSyntheticModifiers.isEmpty
+        lock.unlock()
+
+        CGEvent.tapEnable(tap: port, enable: activeNow)
+        CFRunLoopRun()
+    }
+
+    private func handleModifierTapEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            lock.lock()
+            let port = modifierTapPort
+            let active = !heldSyntheticModifiers.isEmpty
+            lock.unlock()
+            if let port, active {
+                CGEvent.tapEnable(tap: port, enable: true)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        // Do not alter our own synthetic events (already flagged accurately)
+        if event.getIntegerValueField(.eventSourceUserData) == Self.openNibEventSourceUserData {
+            return Unmanaged.passUnretained(event)
+        }
+
+        lock.lock()
+        let held = heldSyntheticModifiers
+        lock.unlock()
+
+        if !held.isEmpty {
+            var flags = event.flags
+            flags.formUnion(held.cgEventFlags)
+            event.flags = flags
+        }
+        return Unmanaged.passUnretained(event)
     }
 
     // MARK: - Tablet Proximity Event
@@ -130,6 +273,7 @@ public final class EventInjector: @unchecked Sendable {
         ev.setIntegerValueField(.tabletProximityEventCapabilityMask, value: 0x0FFF)
         ev.setIntegerValueField(.tabletProximityEventPointerType, value: toolKind.macOSPointerType)
         ev.setIntegerValueField(.tabletProximityEventEnterProximity, value: entering ? 1 : 0)
+        ev.setIntegerValueField(.eventSourceUserData, value: Self.openNibEventSourceUserData)
         ev.post(tap: .cghidEventTap)
     }
 
@@ -197,6 +341,7 @@ public final class EventInjector: @unchecked Sendable {
         ev.setIntegerValueField(.tabletEventPointZ, value: Int64(sample.distance))
         ev.setIntegerValueField(.tabletEventPointButtons, value: buttonMask)
         ev.setIntegerValueField(.tabletEventDeviceID, value: deviceID)
+        ev.setIntegerValueField(.eventSourceUserData, value: Self.openNibEventSourceUserData)
 
         ev.post(tap: .cghidEventTap)
 
@@ -215,6 +360,7 @@ public final class EventInjector: @unchecked Sendable {
                 tp.setIntegerValueField(.tabletEventPointZ, value: Int64(sample.distance))
                 tp.setIntegerValueField(.tabletEventPointButtons, value: buttonMask)
                 tp.setIntegerValueField(.tabletEventDeviceID, value: deviceID)
+                tp.setIntegerValueField(.eventSourceUserData, value: Self.openNibEventSourceUserData)
                 tp.post(tap: .cghidEventTap)
             }
         }
@@ -241,6 +387,7 @@ public final class EventInjector: @unchecked Sendable {
         ev.flags = activeFlags()
         ev.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx.rounded()))
         ev.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy.rounded()))
+        ev.setIntegerValueField(.eventSourceUserData, value: Self.openNibEventSourceUserData)
         ev.post(tap: .cghidEventTap)
     }
 
@@ -288,6 +435,7 @@ public final class EventInjector: @unchecked Sendable {
         }
         ev.flags = activeFlags()
         ev.setIntegerValueField(.mouseEventClickState, value: clickCount)
+        ev.setIntegerValueField(.eventSourceUserData, value: Self.openNibEventSourceUserData)
         ev.post(tap: .cghidEventTap)
     }
 
@@ -360,6 +508,7 @@ public final class EventInjector: @unchecked Sendable {
     public func postKeyCombo(keyCode: UInt16, modifiers: KeyModifierMask, keyDown: Bool) {
         guard let ev = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: keyDown) else { return }
         ev.flags = modifiers.cgEventFlags
+        ev.setIntegerValueField(.eventSourceUserData, value: Self.openNibEventSourceUserData)
         ev.post(tap: .cghidEventTap)
     }
 

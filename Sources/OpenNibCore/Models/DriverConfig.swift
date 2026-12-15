@@ -324,6 +324,23 @@ public enum GhostPenStyle: String, Codable, CaseIterable, Sendable {
     case digital
     case sharp
     case flat
+    case applePencil1
+    case applePencil2
+    case applePencilUSBC
+    case applePencilPro
+
+    public var isApplePencil: Bool {
+        switch self {
+        case .applePencil1, .applePencil2, .applePencilUSBC, .applePencilPro:
+            return true
+        case .digital, .sharp, .flat:
+            return false
+        }
+    }
+
+    public var supportsHardwarePressure: Bool {
+        self != .applePencilUSBC
+    }
 }
 
 /// Configuration for the optional Ghost Pen on-screen virtual stylus overlay.
@@ -335,6 +352,7 @@ public struct GhostPenSettings: Codable, Sendable, Equatable {
     public static let defaultStrokeOpacity = 0.86
 
     public var enabled: Bool = false
+    public var followSystemTablets: Bool = false    // observe macOS Sidecar / Apple Pencil & system tablets (read-only)
     public var style: GhostPenStyle = .digital
     public var opacity: Double = 0.93
     public var scale: Double = 1.2
@@ -363,6 +381,7 @@ public struct GhostPenSettings: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        followSystemTablets = try c.decodeIfPresent(Bool.self, forKey: .followSystemTablets) ?? false
         style = try c.decodeIfPresent(GhostPenStyle.self, forKey: .style) ?? .digital
         opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.93
         scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? 1.2

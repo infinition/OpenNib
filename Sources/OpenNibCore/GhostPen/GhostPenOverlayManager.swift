@@ -10,6 +10,7 @@ final class GhostPenCanvasView: NSView {
     struct RenderParams: Equatable {
         var tiltX: Double = 0.0
         var tiltY: Double = 0.0
+        var rotation: Double = 0.0
         var pressure: Double = 0.0
         var lift: Double = 0.0
         var isEraser: Bool = false
@@ -34,6 +35,7 @@ final class GhostPenCanvasView: NSView {
             cy: bounds.midY,
             tiltXDegrees: params.tiltX,
             tiltYDegrees: params.tiltY,
+            rotationDegrees: params.rotation,
             pressure: params.pressure,
             lift: params.lift,
             isEraser: params.isEraser,
@@ -68,6 +70,7 @@ public final class GhostPenOverlayManager: @unchecked Sendable {
     private var frameCounter: Int = 0
     private var lastDrawnTiltX: Double = 0
     private var lastDrawnTiltY: Double = 0
+    private var lastDrawnRotation: Double = 0
     private var lastDrawnPressure: Double = 0
     private var lastDrawnLift: Double = 0
     private var lastDrawnEraser: Bool = false
@@ -298,8 +301,10 @@ public final class GhostPenOverlayManager: @unchecked Sendable {
         }
 
         let tiltChanged = !useFixedAngle && (abs(motion.tiltX - lastDrawnTiltX) > 0.02 || abs(motion.tiltY - lastDrawnTiltY) > 0.02)
+        let rotationChanged = abs(motion.rotation - lastDrawnRotation) > 0.5
         let needsRedraw = dirty
             || tiltChanged
+            || rotationChanged
             || abs(motion.pressure - lastDrawnPressure) > 0.002
             || abs(motion.lift - lastDrawnLift) > 0.1
             || input.isEraser != lastDrawnEraser
@@ -311,6 +316,7 @@ public final class GhostPenOverlayManager: @unchecked Sendable {
             dirty = false
             lastDrawnTiltX = motion.tiltX
             lastDrawnTiltY = motion.tiltY
+            lastDrawnRotation = motion.rotation
             lastDrawnPressure = motion.pressure
             lastDrawnLift = motion.lift
             lastDrawnEraser = input.isEraser
@@ -321,6 +327,7 @@ public final class GhostPenOverlayManager: @unchecked Sendable {
             view.params = GhostPenCanvasView.RenderParams(
                 tiltX: motion.tiltX,
                 tiltY: motion.tiltY,
+                rotation: motion.rotation,
                 pressure: motion.pressure,
                 lift: motion.lift,
                 isEraser: input.isEraser,

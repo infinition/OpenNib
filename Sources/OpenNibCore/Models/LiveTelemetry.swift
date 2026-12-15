@@ -59,6 +59,8 @@ public final class LiveTelemetry: ObservableObject {
     @Published public var ghostPenTiltStatus: TiltCapabilityStatus = .waiting
     @Published public var ghostPenHoverDetected: Bool = false
     @Published public var ghostPenUsingFixedAngleFallback: Bool = false
+    @Published public var systemTabletActive: Bool = false
+    @Published public var systemTabletHasPressure: Bool = false
 
     // Pad & Ring state
     @Published public var expressKeysPressedMask: UInt8 = 0

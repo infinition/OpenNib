@@ -10,6 +10,7 @@ public struct GhostPenLiveInput: Sendable, Equatable {
     public var hasScreenPoint: Bool = false
     public var tiltXDegrees: Double = 0.0
     public var tiltYDegrees: Double = 0.0
+    public var rotationDegrees: Double = 0.0     // barrel roll (Art Pen / Apple Pencil Pro)
     public var pressure: Double = 0.0            // 0...1
     public var hoverNormalized: Double = 0.0     // 0 (touching) ... 1 (max hover)
     public var isTipDown: Bool = false
@@ -26,6 +27,7 @@ public struct GhostPenLiveInput: Sendable, Equatable {
         hasScreenPoint: Bool = false,
         tiltXDegrees: Double = 0.0,
         tiltYDegrees: Double = 0.0,
+        rotationDegrees: Double = 0.0,
         pressure: Double = 0.0,
         hoverNormalized: Double = 0.0,
         isTipDown: Bool = false,
@@ -41,6 +43,7 @@ public struct GhostPenLiveInput: Sendable, Equatable {
         self.hasScreenPoint = hasScreenPoint
         self.tiltXDegrees = tiltXDegrees
         self.tiltYDegrees = tiltYDegrees
+        self.rotationDegrees = rotationDegrees
         self.pressure = pressure
         self.hoverNormalized = hoverNormalized
         self.isTipDown = isTipDown
@@ -197,6 +200,7 @@ public final class GhostPenMotion {
 
     public private(set) var tiltX: Double = 0.0
     public private(set) var tiltY: Double = 0.0
+    public private(set) var rotation: Double = 0.0
     public private(set) var pressure: Double = 0.0
     public private(set) var alpha: Double = 0.0
     public private(set) var lift: Double = 0.0
@@ -215,6 +219,7 @@ public final class GhostPenMotion {
     public func reset() {
         tiltX = 0.0
         tiltY = 0.0
+        rotation = 0.0
         pressure = 0.0
         alpha = 0.0
         lift = 0.0
@@ -324,6 +329,7 @@ public final class GhostPenMotion {
 
             let targetPressure = input.isTipDown ? max(0.0, min(1.0, input.pressure)) : 0.0
             pressure += (targetPressure - pressure) * 0.50
+            rotation = input.rotationDegrees
 
             let effectiveHover = (input.hardwareSupportsHover && !input.isTipDown) ? hoverNorm : 0.0
             let targetLift = effectiveHover * max(0.0, min(40.0, settings.hoverLift))

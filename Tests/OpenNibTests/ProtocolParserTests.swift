@@ -712,4 +712,66 @@ final class ProtocolParserTests: XCTestCase {
         XCTAssertEqual(disabled[0].index, 2)
         XCTAssertEqual(disabled[0].pressed, false)
     }
+
+    func testApplePencilGenerationsSidecarMappingAndModifierDeviceBits() {
+        // Verify Apple Pencil generation capabilities & relative proportions
+        XCTAssertTrue(GhostPenStyle.applePencil1.isApplePencil)
+        XCTAssertTrue(GhostPenStyle.applePencil2.isApplePencil)
+        XCTAssertTrue(GhostPenStyle.applePencilUSBC.isApplePencil)
+        XCTAssertTrue(GhostPenStyle.applePencilPro.isApplePencil)
+        XCTAssertFalse(GhostPenStyle.applePencilUSBC.supportsHardwarePressure)
+        XCTAssertTrue(GhostPenStyle.applePencil1.supportsHardwarePressure)
+        XCTAssertTrue(GhostPenStyle.applePencil2.supportsHardwarePressure)
+        XCTAssertTrue(GhostPenStyle.applePencilPro.supportsHardwarePressure)
+
+        XCTAssertGreaterThan(GhostPenShape.applePencil1.lengthMultiplier, GhostPenShape.applePencil2.lengthMultiplier)
+        XCTAssertGreaterThan(GhostPenShape.applePencil2.lengthMultiplier, GhostPenShape.applePencilUSBC.lengthMultiplier)
+
+        // Verify Sidecar / Apple Pencil Cocoa -> Quartz & tilt mapping
+        let proSample = SystemTabletSample.make(
+            inProximity: true,
+            cocoaLocation: CGPoint(x: 400, y: 200),
+            primaryDisplayHeight: 1080,
+            cocoaTiltX: 0.5,
+            cocoaTiltY: -0.25,
+            rotationDegrees: 42.0,
+            pressure: 0.65,
+            isTipDown: true,
+            isEraser: false,
+            styleSupportsPressure: true,
+            timestamp: 12.0
+        )
+        XCTAssertEqual(proSample.screenPointQuartz.x, 400, accuracy: 0.01)
+        XCTAssertEqual(proSample.screenPointQuartz.y, 880, accuracy: 0.01)
+        XCTAssertEqual(proSample.tiltXDegrees, 30.0, accuracy: 0.01)
+        XCTAssertEqual(proSample.tiltYDegrees, 15.0, accuracy: 0.01)
+        XCTAssertEqual(proSample.rotationDegrees, 42.0, accuracy: 0.01)
+        XCTAssertEqual(proSample.pressure, 0.65, accuracy: 0.001)
+        XCTAssertTrue(proSample.hasAnalogPressure)
+
+        // Apple Pencil USB-C suppresses pressure cleanly while keeping tilt
+        let usbcSample = SystemTabletSample.make(
+            inProximity: true,
+            cocoaLocation: CGPoint(x: 100, y: 100),
+            primaryDisplayHeight: 1000,
+            cocoaTiltX: -0.5,
+            cocoaTiltY: 0.5,
+            rotationDegrees: 0.0,
+            pressure: 1.0,
+            isTipDown: true,
+            isEraser: false,
+            styleSupportsPressure: false,
+            timestamp: 13.0
+        )
+        XCTAssertEqual(usbcSample.pressure, 0.0, accuracy: 0.0001)
+        XCTAssertFalse(usbcSample.hasAnalogPressure)
+        XCTAssertEqual(usbcSample.tiltXDegrees, -30.0, accuracy: 0.01)
+        XCTAssertEqual(usbcSample.tiltYDegrees, -30.0, accuracy: 0.01)
+
+        // Verify device-dependent modifier bits are included in KeyModifierMask.cgEventFlags
+        XCTAssertNotEqual(KeyModifierMask.shift.cgEventFlags.rawValue & 0x000002, 0)
+        XCTAssertNotEqual(KeyModifierMask.command.cgEventFlags.rawValue & 0x000008, 0)
+        XCTAssertNotEqual(KeyModifierMask.option.cgEventFlags.rawValue & 0x000020, 0)
+        XCTAssertNotEqual(KeyModifierMask.control.cgEventFlags.rawValue & 0x000001, 0)
+    }
 }

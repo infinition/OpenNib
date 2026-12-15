@@ -24,12 +24,16 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
     private let mapper = CoordinateMapper()
     private let injector = EventInjector()
     private let gestureEngine = GestureEngine()
+    private var systemTabletObserver: SystemTabletObserver?
 
     private let stateLock = NSLock()
     private var config: DriverConfig
     private var activeProfile: AppProfile
     private var activeSpec: TabletSpec = .intuosProSmall
     private var ghostPenCapabilities = GhostPenCapabilityTracker()
+    private var systemTabletCapabilities = GhostPenCapabilityTracker()
+    private var lastWacomPenUptime: TimeInterval = 0.0
+    private var lastSystemTelemetryPush: TimeInterval = 0.0
 
     // Stylus button & tip state machine
     private var tipDown: Bool = false
@@ -85,7 +89,9 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         updateActiveProfileForFrontmostApp()
         hidManager.start()
         syncLEDs()
-        ghostPenOverlay.applySettings(currentConfig().ghostPen)
+        let gp = currentConfig().ghostPen
+        ghostPenOverlay.applySettings(gp)
+        syncSystemTabletObserver(settings: gp)
         syncGhostPenCapabilityTelemetry()
         refreshPermissions(prompt: false)
         startPermissionPollIfNeeded()
@@ -99,9 +105,10 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
         }
         workspaceObservers.removeAll()
+        systemTabletObserver?.stop()
         ghostPenOverlay.stop()
         resetCapacitiveKeys()
-        injector.releaseAllSyntheticModifiers()
+        injector.shutdown()
         gestureEngine.cancelActiveGesture()
         hidManager.stop()
     }
@@ -167,7 +174,112 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
         telemetry.configRevision += 1
         syncLEDs()
         ghostPenOverlay.applySettings(copy.ghostPen)
+        syncSystemTabletObserver(settings: copy.ghostPen)
         syncGhostPenCapabilityTelemetry()
+    }
+
+    @MainActor
+    private func syncSystemTabletObserver(settings: GhostPenSettings) {
+        let shouldObserve = settings.enabled && settings.followSystemTablets
+        if shouldObserve && systemTabletObserver == nil {
+            let obs = SystemTabletObserver()
+            obs.onSample = { [weak self] sample in
+                self?.handleSystemTabletSample(sample)
+            }
+            systemTabletObserver = obs
+        }
+        systemTabletObserver?.setEnabled(shouldObserve, styleSupportsPressure: settings.style.supportsHardwarePressure)
+        if !shouldObserve && telemetry.systemTabletActive {
+            telemetry.systemTabletActive = false
+            telemetry.systemTabletHasPressure = false
+        }
+    }
+
+    @MainActor
+    private func handleSystemTabletSample(_ sample: SystemTabletSample) {
+        let now = sample.timestamp
+        stateLock.lock()
+        let wacomRecentlyActive = (now - lastWacomPenUptime) < 0.35
+        let gpCfg = config.ghostPen
+        let isLeftHanded = activeProfile.pen.leftHanded
+        stateLock.unlock()
+
+        // If a Wacom HID stylus is actively driving OpenNib, let Wacom keep priority
+        guard !wacomRecentlyActive, gpCfg.enabled, gpCfg.followSystemTablets else { return }
+
+        let systemSpec = TabletSpec(
+            vendorID: 0x05AC,
+            productID: 0x0000,
+            modelName: "Sidecar / Apple Pencil",
+            xMax: 10000,
+            yMax: 10000,
+            pressureMax: gpCfg.style.supportsHardwarePressure ? 4095 : 0,
+            touchXMax: 0,
+            touchYMax: 0,
+            touchMaxContacts: 0,
+            expressKeyCount: 0,
+            hasTouchRing: false,
+            hasTouch: false,
+            hasCapacitiveExpressKeys: false,
+            supportsTilt: true,
+            supportsHoverDistance: false,
+            maxHoverDistance: 0,
+            tiltMaxDegrees: 60.0
+        )
+
+        stateLock.lock()
+        if sample.inProximity {
+            systemTabletCapabilities.observeSample(
+                rawX: Int(sample.screenPointQuartz.x * 10.0),
+                rawY: Int(sample.screenPointQuartz.y * 10.0),
+                tiltXNormalized: sample.tiltXDegrees / 60.0,
+                tiltYNormalized: sample.tiltYDegrees / 60.0,
+                distance: sample.isTipDown ? 0 : 20,
+                isTipDown: sample.isTipDown,
+                toolID: 0x0823,
+                spec: systemSpec
+            )
+        }
+        let status = systemTabletCapabilities.tiltStatus(settings: gpCfg)
+        let useFixed = systemTabletCapabilities.shouldUseFixedAngle(settings: gpCfg)
+        stateLock.unlock()
+
+        let gpInput = GhostPenLiveInput(
+            inProximity: sample.inProximity,
+            screenPointQuartz: sample.screenPointQuartz,
+            hasScreenPoint: sample.hasScreenPoint,
+            tiltXDegrees: sample.tiltXDegrees,
+            tiltYDegrees: sample.tiltYDegrees,
+            rotationDegrees: sample.rotationDegrees,
+            pressure: sample.pressure,
+            hoverNormalized: sample.hoverNormalized,
+            isTipDown: sample.isTipDown,
+            isEraser: sample.isEraser,
+            isLeftHanded: isLeftHanded,
+            hardwareSupportsTilt: true,
+            hardwareSupportsHover: false,
+            toolSupportsTilt: true,
+            lastSampleUptime: sample.inProximity ? now : (now - GhostPenMotion.signalTimeoutSeconds)
+        )
+        ghostPenOverlay.updateFromHID(input: gpInput, useFixedAngle: useFixed)
+
+        if !sample.inProximity || (now - lastSystemTelemetryPush) >= 0.033 {
+            lastSystemTelemetryPush = now
+            telemetry.systemTabletActive = sample.inProximity
+            if sample.hasAnalogPressure {
+                telemetry.systemTabletHasPressure = true
+            }
+            if !telemetry.isConnected {
+                telemetry.penInProximity = sample.inProximity
+                telemetry.toolKind = sample.isEraser ? .eraser : .pen
+                telemetry.tiltX = sample.tiltXDegrees / 60.0
+                telemetry.tiltY = sample.tiltYDegrees / 60.0
+                telemetry.rotation = sample.rotationDegrees
+                telemetry.curvedPressure = sample.pressure
+            }
+            telemetry.ghostPenTiltStatus = status
+            telemetry.ghostPenUsingFixedAngleFallback = useFixed
+        }
     }
 
     @MainActor
@@ -865,6 +977,7 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
 
             // Update Ghost Pen capability detector & real-time overlay feed
             stateLock.lock()
+            lastWacomPenUptime = now
             ghostPenCapabilities.observeSample(
                 rawX: sample.rawX,
                 rawY: sample.rawY,
@@ -898,6 +1011,7 @@ public final class DriverController: @unchecked Sendable, WacomHIDDelegate, Gest
                 hasScreenPoint: true,
                 tiltXDegrees: tiltXDeg,
                 tiltYDegrees: tiltYDeg,
+                rotationDegrees: sample.rotation,
                 pressure: curvedP,
                 hoverNormalized: hoverNorm,
                 isTipDown: isTipPressed,

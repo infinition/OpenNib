@@ -491,6 +491,19 @@ public struct ControlCenterView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+
+                    Divider()
+
+                    Toggle(isOn: ghostPenBinding(\.followSystemTablets)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(l10n.t("ghostpen.follow_system_tablets"))
+                                .font(.subheadline.weight(.medium))
+                            Text(l10n.t("ghostpen.follow_system_tablets_desc"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     Text(l10n.t("ghostpen.shortcut_hint"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -517,8 +530,18 @@ public struct ControlCenterView: View {
                         Text(l10n.t("ghostpen.style.digital")).tag(GhostPenStyle.digital)
                         Text(l10n.t("ghostpen.style.sharp")).tag(GhostPenStyle.sharp)
                         Text(l10n.t("ghostpen.style.flat")).tag(GhostPenStyle.flat)
+                        Divider()
+                        Text(l10n.t("ghostpen.style.apple_pencil_1")).tag(GhostPenStyle.applePencil1)
+                        Text(l10n.t("ghostpen.style.apple_pencil_2")).tag(GhostPenStyle.applePencil2)
+                        Text(l10n.t("ghostpen.style.apple_pencil_usbc")).tag(GhostPenStyle.applePencilUSBC)
+                        Text(l10n.t("ghostpen.style.apple_pencil_pro")).tag(GhostPenStyle.applePencilPro)
                     }
-                    .pickerStyle(.segmented)
+
+                    if gp.style == .applePencilUSBC {
+                        Text(l10n.t("ghostpen.apple_pencil_usbc_note"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
 
                     sliderRow(
                         title: l10n.t("ghostpen.opacity"),
@@ -746,15 +769,32 @@ public struct ControlCenterView: View {
 
             HStack(spacing: 6) {
                 Circle()
-                    .fill(Color.green)
+                    .fill(gp.style.supportsHardwarePressure ? Color.green : Color.orange)
                     .frame(width: 8, height: 8)
                 Text(l10n.t("ghostpen.compat.pressure_label"))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text(l10n.formatInteger(spec.pressureMax + 1))
-                    .monospacedDigit()
+                if gp.style == .applePencilUSBC {
+                    Text(l10n.t("ghostpen.compat.unsupported"))
+                } else {
+                    Text(l10n.formatInteger(spec.pressureMax + 1))
+                        .monospacedDigit()
+                }
             }
             .font(.caption)
+
+            if gp.followSystemTablets {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(telemetry.systemTabletActive ? Color.green : Color.secondary)
+                        .frame(width: 8, height: 8)
+                    Text(l10n.t("ghostpen.compat.sidecar_label"))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(l10n.t(telemetry.systemTabletActive ? "ghostpen.compat.sidecar_active" : "ghostpen.compat.sidecar_listening"))
+                }
+                .font(.caption)
+            }
 
             Divider()
 

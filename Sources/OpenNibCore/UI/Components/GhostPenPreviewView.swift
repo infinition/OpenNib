@@ -82,6 +82,7 @@ public struct GhostPenPreviewView: View {
                         cy: tipY,
                         tiltXDegrees: liveTiltX,
                         tiltYDegrees: liveTiltY,
+                        rotationDegrees: telemetry.rotation,
                         pressure: effectivePressure,
                         lift: effectiveLift,
                         isEraser: effectiveEraser,

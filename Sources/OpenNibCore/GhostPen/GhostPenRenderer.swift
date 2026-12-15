@@ -16,11 +16,16 @@ public struct GhostPenShape: Sendable {
     public let isFlat: Bool
     public let halfWidthRatio: Double
     public let flatTipRatio: Double
+    public let lengthMultiplier: Double
     public let radiusProfile: [Double] // 65 samples from tip (0) to tail (64), in units of length
 
     public static let digital = GhostPenShape.buildDigital()
     public static let sharp = GhostPenShape.buildSharp()
     public static let flat = GhostPenShape.buildFlat()
+    public static let applePencil1 = GhostPenShape.buildApplePencil(style: .applePencil1, lengthMultiplier: 1.04, roundedTail: true)
+    public static let applePencil2 = GhostPenShape.buildApplePencil(style: .applePencil2, lengthMultiplier: 0.98, roundedTail: true)
+    public static let applePencilUSBC = GhostPenShape.buildApplePencil(style: .applePencilUSBC, lengthMultiplier: 0.91, roundedTail: false)
+    public static let applePencilPro = GhostPenShape.buildApplePencil(style: .applePencilPro, lengthMultiplier: 0.98, roundedTail: true)
 
     public static let maxHalfWidthRatio: Double = max(digital.halfWidthRatio, max(sharp.halfWidthRatio, flat.halfWidthRatio))
 
@@ -29,6 +34,10 @@ public struct GhostPenShape: Sendable {
         case .digital: return digital
         case .sharp: return sharp
         case .flat: return flat
+        case .applePencil1: return applePencil1
+        case .applePencil2: return applePencil2
+        case .applePencilUSBC: return applePencilUSBC
+        case .applePencilPro: return applePencilPro
         }
     }
 
@@ -212,7 +221,7 @@ public struct GhostPenShape: Sendable {
 
         let profile = sampleRadiusProfile(leftContour: contour)
         let halfW = viewBoxWidth * 0.5 / viewBoxHeight
-        return GhostPenShape(style: .digital, isFlat: false, halfWidthRatio: halfW, flatTipRatio: 0.0, radiusProfile: profile)
+        return GhostPenShape(style: .digital, isFlat: false, halfWidthRatio: halfW, flatTipRatio: 0.0, lengthMultiplier: 1.0, radiusProfile: profile)
     }
 
     private static func buildSharp() -> GhostPenShape {
@@ -226,7 +235,7 @@ public struct GhostPenShape: Sendable {
         ]
         let profile = sampleRadiusProfile(leftContour: contour)
         let halfW = viewBoxWidth * 0.5 / viewBoxHeight
-        return GhostPenShape(style: .sharp, isFlat: false, halfWidthRatio: halfW, flatTipRatio: 0.0, radiusProfile: profile)
+        return GhostPenShape(style: .sharp, isFlat: false, halfWidthRatio: halfW, flatTipRatio: 0.0, lengthMultiplier: 1.0, radiusProfile: profile)
     }
 
     private static func buildFlat() -> GhostPenShape {
@@ -234,7 +243,40 @@ public struct GhostPenShape: Sendable {
         let halfW = viewBoxWidth * 0.5 / viewBoxHeight
         let tipRatio = (viewBoxHeight - 614.85) / viewBoxHeight
         let profile = [Double](repeating: halfW, count: slices + 1)
-        return GhostPenShape(style: .flat, isFlat: true, halfWidthRatio: halfW, flatTipRatio: tipRatio, radiusProfile: profile)
+        return GhostPenShape(style: .flat, isFlat: true, halfWidthRatio: halfW, flatTipRatio: tipRatio, lengthMultiplier: 1.0, radiusProfile: profile)
+    }
+
+    private static func buildApplePencil(style: GhostPenStyle, lengthMultiplier: Double, roundedTail: Bool) -> GhostPenShape {
+        // Sleek cylindrical Apple Pencil profile: conical tip (0...10.5%), uniform slim barrel (radius ~0.0365),
+        // and rounded dome (1st/2nd/Pro) or flat-chamfered sliding cap (USB-C).
+        let barrelRadius = 0.0365
+        var profile = [Double](repeating: 0.0, count: slices + 1)
+        for s in 0...slices {
+            let t = Double(s) / Double(slices)
+            if t <= 0.008 {
+                profile[s] = 0.004 * (t / 0.008)
+            } else if t < 0.105 {
+                let u = (t - 0.008) / (0.105 - 0.008)
+                profile[s] = 0.004 + (barrelRadius - 0.004) * pow(u, 0.92)
+            } else if roundedTail && t > 0.965 {
+                let u = (t - 0.965) / 0.035
+                profile[s] = barrelRadius * sqrt(max(0.08, 1.0 - 0.72 * u * u))
+            } else if !roundedTail && t > 0.985 {
+                let u = (t - 0.985) / 0.015
+                profile[s] = barrelRadius * (1.0 - 0.14 * u)
+            } else {
+                profile[s] = barrelRadius
+            }
+        }
+        profile[0] = 0.0
+        return GhostPenShape(
+            style: style,
+            isFlat: false,
+            halfWidthRatio: barrelRadius,
+            flatTipRatio: 0.0,
+            lengthMultiplier: lengthMultiplier,
+            radiusProfile: profile
+        )
     }
 }
 
@@ -332,8 +374,8 @@ public enum GhostPenPainter {
     /// Computes required square canvas side (in points) so the pen, shadow, and hover lift never clip.
     public static func requiredOverlaySide(settings: GhostPenSettings) -> CGFloat {
         let scale = max(0.3, min(4.0, settings.scale))
-        let len = basePenLength * scale
         let shape = GhostPenShape.shape(for: settings.style)
+        let len = basePenLength * scale * shape.lengthMultiplier
         let margin = shape.margin(scale: scale, length: len)
         let hover = max(0.0, min(40.0, settings.hoverLift))
         return CGFloat(ceil(2.0 * (len + hover + margin + 3.0 * scale)))
@@ -346,6 +388,7 @@ public enum GhostPenPainter {
         cy: CGFloat,
         tiltXDegrees: Double,
         tiltYDegrees: Double,
+        rotationDegrees: Double = 0.0,
         pressure: Double,
         lift: Double,
         isEraser: Bool,
@@ -355,6 +398,9 @@ public enum GhostPenPainter {
         scale: Double,
         length: Double
     ) {
+        let shape = GhostPenShape.shape(for: settings.style)
+        let effectiveLength = length * shape.lengthMultiplier
+
         let (dx, dy, dz) = axis(
             tiltXDegrees: tiltXDegrees,
             tiltYDegrees: tiltYDegrees,
@@ -367,16 +413,15 @@ public enum GhostPenPainter {
         let sinEl = sin(el)
         let cosEl = cos(el)
 
-        let axX = dx * length
-        let axY = (dy * sinEl - dz * cosEl) * length
-        let grX = dx * length
-        let grY = dy * length
+        let axX = dx * effectiveLength
+        let axY = (dy * sinEl - dz * cosEl) * effectiveLength
+        let grX = dx * effectiveLength
+        let grY = dy * effectiveLength
 
         let tipX = cx
         let tipY = cy - CGFloat(lift)
         let shadowOffset = CGFloat(3.0 * scale)
 
-        let shape = GhostPenShape.shape(for: settings.style)
         let towardCamera = dy * cosEl + dz * sinEl
 
         ctx.saveGState()
@@ -385,7 +430,7 @@ public enum GhostPenPainter {
 
         // 1. Ground shadow projected onto the tablet plane
         if settings.showShadow {
-            let (shadowPath, _) = shape.bodyPath(ax: grX, ay: grY, length: length, foreshortenK: abs(dz))
+            let (shadowPath, _) = shape.bodyPath(ax: grX, ay: grY, length: effectiveLength, foreshortenK: abs(dz))
             var shTransform = CGAffineTransform(
                 a: 1.0, b: 0.0,
                 c: 0.0, d: CGFloat(sinEl),
@@ -399,9 +444,21 @@ public enum GhostPenPainter {
         }
 
         // 2. Pen body, outline, and optional 3D tail cap
-        let bodyRGBA = GhostPenRGBA.fromHex(settings.fillHex, alpha: settings.fillOpacity, fallback: GhostPenSettings.defaultFillHex)
-        let strokeRGBA = GhostPenRGBA.fromHex(settings.strokeHex, alpha: settings.strokeOpacity, fallback: GhostPenSettings.defaultStrokeHex)
-        let (penPath, capPath) = shape.bodyPath(ax: axX, ay: axY, length: length, foreshortenK: abs(towardCamera))
+        // Apple Pencil presets default to authentic white & cool gray outline unless the user picks a custom color.
+        let usesDefaultPalette = settings.fillHex.caseInsensitiveCompare(GhostPenSettings.defaultFillHex) == .orderedSame
+            && settings.strokeHex.caseInsensitiveCompare(GhostPenSettings.defaultStrokeHex) == .orderedSame
+        let bodyRGBA: GhostPenRGBA
+        let strokeRGBA: GhostPenRGBA
+        if settings.style.isApplePencil && usesDefaultPalette {
+            let whiteHex = settings.style == .applePencil1 ? "#F8F9FB" : "#F1F2F5"
+            bodyRGBA = GhostPenRGBA.fromHex(whiteHex, alpha: settings.fillOpacity, fallback: whiteHex)
+            strokeRGBA = GhostPenRGBA.fromHex("#8E95A3", alpha: max(0.75, settings.strokeOpacity), fallback: "#8E95A3")
+        } else {
+            bodyRGBA = GhostPenRGBA.fromHex(settings.fillHex, alpha: settings.fillOpacity, fallback: GhostPenSettings.defaultFillHex)
+            strokeRGBA = GhostPenRGBA.fromHex(settings.strokeHex, alpha: settings.strokeOpacity, fallback: GhostPenSettings.defaultStrokeHex)
+        }
+
+        let (penPath, capPath) = shape.bodyPath(ax: axX, ay: axY, length: effectiveLength, foreshortenK: abs(towardCamera))
 
         var place = CGAffineTransform(translationX: tipX, y: tipY)
         let placedPen = penPath.copy(using: &place) ?? penPath
@@ -414,7 +471,7 @@ public enum GhostPenPainter {
 
         // Outer stroke (drawn first; body covers its inner half)
         ctx.setStrokeColor(strokeRGBA.cgColor)
-        ctx.setLineWidth(CGFloat(max(3.0, 2.4 * scale)))
+        ctx.setLineWidth(CGFloat(max(2.6, 2.2 * scale)))
         ctx.setLineJoin(.round)
         ctx.addPath(placedPen)
         ctx.strokePath()
@@ -430,11 +487,35 @@ public enum GhostPenPainter {
         ctx.addPath(placedPen)
         ctx.fillPath()
 
+        // Generation-specific Apple Pencil industrial details clipped cleanly to the pen silhouette
+        if settings.style.isApplePencil {
+            if seeThrough {
+                ctx.setBlendMode(.normal)
+            }
+            drawApplePencilDetails(
+                in: ctx,
+                clipPath: placedPen,
+                tipX: tipX,
+                tipY: tipY,
+                axX: axX,
+                axY: axY,
+                length: effectiveLength,
+                barrelRadius: shape.halfWidthRatio * effectiveLength,
+                style: settings.style,
+                rotationDegrees: rotationDegrees,
+                alpha: bodyRGBA.a,
+                scale: scale
+            )
+        }
+
         // Tail end-face cap (3D styles when tail points toward camera)
         if let placedCap, towardCamera > 0.02 {
             let capColor = isEraser
                 ? GhostPenRGBA(r: capEraser.r, g: capEraser.g, b: capEraser.b, a: bodyRGBA.a)
                 : bodyRGBA.capShade()
+            if seeThrough {
+                ctx.setBlendMode(.copy)
+            }
             ctx.setFillColor(capColor.cgColor)
             ctx.addPath(placedCap)
             ctx.fillPath()
@@ -454,8 +535,8 @@ public enum GhostPenPainter {
             ctx.endTransparencyLayer()
         }
 
-        // 3. Contact pressure ring (foreshortened to match camera elevation)
-        if settings.showPressureRing && pressure > 0.005 {
+        // 3. Contact pressure ring (suppressed automatically on Apple Pencil USB-C which has no pressure sensor)
+        if settings.showPressureRing && settings.style.supportsHardwarePressure && pressure > 0.005 {
             let r = CGFloat((4.0 + pressure * 18.0) * scale)
             let ry = r * CGFloat(sinEl)
             let ringRect = CGRect(x: cx - r, y: cy - ry, width: 2.0 * r, height: 2.0 * ry)
@@ -468,6 +549,154 @@ public enum GhostPenPainter {
         let dotR: CGFloat = 2.0
         ctx.setFillColor(accentColor.cgColor)
         ctx.fillEllipse(in: CGRect(x: cx - dotR, y: cy - dotR, width: 2.0 * dotR, height: 2.0 * dotR))
+
+        ctx.restoreGState()
+    }
+
+    private static func drawApplePencilDetails(
+        in ctx: CGContext,
+        clipPath: CGPath,
+        tipX: CGFloat,
+        tipY: CGFloat,
+        axX: Double,
+        axY: Double,
+        length: Double,
+        barrelRadius: Double,
+        style: GhostPenStyle,
+        rotationDegrees: Double,
+        alpha: Double,
+        scale: Double
+    ) {
+        let projLen = hypot(axX, axY)
+        guard projLen > 6.0 else { return }
+
+        let ux = axX / projLen
+        let uy = axY / projLen
+        // Perpendicular across barrel
+        let px = -uy
+        let py = ux
+
+        func pt(t: Double, offset: Double) -> CGPoint {
+            CGPoint(
+                x: tipX + CGFloat(ux * projLen * t + px * offset),
+                y: tipY + CGFloat(uy * projLen * t + py * offset)
+            )
+        }
+
+        ctx.saveGState()
+        ctx.addPath(clipPath)
+        ctx.clip()
+
+        let w = barrelRadius * 1.15
+
+        // Subtle cylindrical shading along one side for 3D depth
+        let shadeStart = pt(t: 0.09, offset: barrelRadius * 0.55)
+        let shadeEnd = pt(t: 0.99, offset: barrelRadius * 0.55)
+        ctx.setStrokeColor(GhostPenRGBA(r: 0.55, g: 0.58, b: 0.64, a: 0.18 * alpha).cgColor)
+        ctx.setLineWidth(CGFloat(barrelRadius * 0.72))
+        ctx.setLineCap(.butt)
+        ctx.move(to: shadeStart)
+        ctx.addLine(to: shadeEnd)
+        ctx.strokePath()
+
+        // Tip collar seam (where replaceable Apple Pencil tip meets body)
+        ctx.setStrokeColor(GhostPenRGBA(r: 0.62, g: 0.65, b: 0.70, a: 0.55 * alpha).cgColor)
+        ctx.setLineWidth(CGFloat(max(0.8, 0.9 * scale)))
+        ctx.move(to: pt(t: 0.105, offset: -w))
+        ctx.addLine(to: pt(t: 0.105, offset: w))
+        ctx.strokePath()
+
+        switch style {
+        case .applePencil1:
+            // Signature metallic silver ring near the magnetic cap (t = 0.875...0.912)
+            let ringStart = 0.875
+            let ringEnd = 0.912
+            let band = CGMutablePath()
+            band.move(to: pt(t: ringStart, offset: -w))
+            band.addLine(to: pt(t: ringStart, offset: w))
+            band.addLine(to: pt(t: ringEnd, offset: w))
+            band.addLine(to: pt(t: ringEnd, offset: -w))
+            band.closeSubpath()
+            ctx.setFillColor(GhostPenRGBA(r: 0.72, g: 0.75, b: 0.80, a: 0.95 * alpha).cgColor)
+            ctx.addPath(band)
+            ctx.fillPath()
+
+            // Crisp metallic edge lines on the silver ring
+            ctx.setStrokeColor(GhostPenRGBA(r: 0.48, g: 0.51, b: 0.57, a: 0.85 * alpha).cgColor)
+            ctx.setLineWidth(CGFloat(max(0.7, 0.8 * scale)))
+            ctx.move(to: pt(t: ringStart, offset: -w))
+            ctx.addLine(to: pt(t: ringStart, offset: w))
+            ctx.move(to: pt(t: ringEnd, offset: -w))
+            ctx.addLine(to: pt(t: ringEnd, offset: w))
+            ctx.strokePath()
+
+            // Glossy white specular highlight streak
+            ctx.setStrokeColor(GhostPenRGBA(r: 1.0, g: 1.0, b: 1.0, a: 0.65 * alpha).cgColor)
+            ctx.setLineWidth(CGFloat(max(1.2, barrelRadius * 0.24)))
+            ctx.move(to: pt(t: 0.13, offset: -barrelRadius * 0.38))
+            ctx.addLine(to: pt(t: 0.86, offset: -barrelRadius * 0.38))
+            ctx.strokePath()
+
+        case .applePencil2:
+            // Matte flat magnetic edge highlight along the shaft (no metallic ring)
+            ctx.setStrokeColor(GhostPenRGBA(r: 0.72, g: 0.74, b: 0.79, a: 0.42 * alpha).cgColor)
+            ctx.setLineWidth(CGFloat(max(1.0, barrelRadius * 0.28)))
+            ctx.move(to: pt(t: 0.14, offset: -barrelRadius * 0.30))
+            ctx.addLine(to: pt(t: 0.93, offset: -barrelRadius * 0.30))
+            ctx.strokePath()
+
+        case .applePencilUSBC:
+            // Recessed sliding cap seam + cool metallic collar near the USB-C tail (t = 0.855...0.885)
+            let collarStart = 0.858
+            let collarEnd = 0.884
+            let band = CGMutablePath()
+            band.move(to: pt(t: collarStart, offset: -w))
+            band.addLine(to: pt(t: collarStart, offset: w))
+            band.addLine(to: pt(t: collarEnd, offset: w))
+            band.addLine(to: pt(t: collarEnd, offset: -w))
+            band.closeSubpath()
+            ctx.setFillColor(GhostPenRGBA(r: 0.76, g: 0.78, b: 0.82, a: 0.85 * alpha).cgColor)
+            ctx.addPath(band)
+            ctx.fillPath()
+
+            ctx.setStrokeColor(GhostPenRGBA(r: 0.42, g: 0.45, b: 0.50, a: 0.80 * alpha).cgColor)
+            ctx.setLineWidth(CGFloat(max(0.8, 0.9 * scale)))
+            ctx.move(to: pt(t: collarStart, offset: -w))
+            ctx.addLine(to: pt(t: collarStart, offset: w))
+            ctx.strokePath()
+
+            // Flat magnetic edge highlight
+            ctx.setStrokeColor(GhostPenRGBA(r: 0.72, g: 0.74, b: 0.79, a: 0.38 * alpha).cgColor)
+            ctx.setLineWidth(CGFloat(max(1.0, barrelRadius * 0.26)))
+            ctx.move(to: pt(t: 0.14, offset: -barrelRadius * 0.30))
+            ctx.addLine(to: pt(t: 0.84, offset: -barrelRadius * 0.30))
+            ctx.strokePath()
+
+        case .applePencilPro:
+            // Matte flat magnetic edge highlight
+            ctx.setStrokeColor(GhostPenRGBA(r: 0.72, g: 0.74, b: 0.79, a: 0.42 * alpha).cgColor)
+            ctx.setLineWidth(CGFloat(max(1.0, barrelRadius * 0.28)))
+            ctx.move(to: pt(t: 0.14, offset: -barrelRadius * 0.30))
+            ctx.addLine(to: pt(t: 0.93, offset: -barrelRadius * 0.30))
+            ctx.strokePath()
+
+            // Subtle squeeze-zone micro-accent near lower barrel
+            let squeezeDot = pt(t: 0.25, offset: -barrelRadius * 0.30)
+            let sR = CGFloat(max(1.3, barrelRadius * 0.18))
+            ctx.setFillColor(GhostPenRGBA(r: 0.35, g: 0.62, b: 0.98, a: 0.65 * alpha).cgColor)
+            ctx.fillEllipse(in: CGRect(x: squeezeDot.x - sR, y: squeezeDot.y - sR, width: 2 * sR, height: 2 * sR))
+
+            // Barrel-roll orientation indicator near upper barrel (moves laterally with rotationDegrees)
+            let rad = rotationDegrees * Double.pi / 180.0
+            let rollOffset = sin(rad) * barrelRadius * 0.65
+            let rollPt = pt(t: 0.76, offset: rollOffset)
+            let rR = CGFloat(max(1.5, barrelRadius * 0.22))
+            ctx.setFillColor(GhostPenRGBA(r: 0.30, g: 0.56, b: 0.95, a: 0.85 * alpha).cgColor)
+            ctx.fillEllipse(in: CGRect(x: rollPt.x - rR, y: rollPt.y - rR, width: 2 * rR, height: 2 * rR))
+
+        case .digital, .sharp, .flat:
+            break
+        }
 
         ctx.restoreGState()
     }

@@ -12,12 +12,14 @@ public struct KeyModifierMask: OptionSet, Codable, Sendable, Hashable {
     public static let control = KeyModifierMask(rawValue: 1 << 3)
 
     public var cgEventFlags: CGEventFlags {
-        var flags: CGEventFlags = []
-        if contains(.command) { flags.insert(.maskCommand) }
-        if contains(.shift)   { flags.insert(.maskShift) }
-        if contains(.option)  { flags.insert(.maskAlternate) }
-        if contains(.control) { flags.insert(.maskControl) }
-        return flags
+        // Include macOS device-dependent left-modifier masks (IOLLEvent.h) alongside generic masks
+        // so both AppKit/Carbon apps and physical keyboard synthesis honor held modifiers cleanly.
+        var raw: UInt64 = 0
+        if contains(.command) { raw |= CGEventFlags.maskCommand.rawValue | 0x000008 }
+        if contains(.shift)   { raw |= CGEventFlags.maskShift.rawValue   | 0x000002 }
+        if contains(.option)  { raw |= CGEventFlags.maskAlternate.rawValue | 0x000020 }
+        if contains(.control) { raw |= CGEventFlags.maskControl.rawValue | 0x000001 }
+        return CGEventFlags(rawValue: raw)
     }
 
     public var displayString: String {
